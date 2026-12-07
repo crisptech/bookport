@@ -2,6 +2,10 @@
 
 Newest first. Work in progress collects under Unreleased until the next release.
 
+## Unreleased
+
+- **Fixed: control characters and `]]>` in book metadata** no longer produce unreadable DOCX (`docProps/core.xml`) or EPUB files.
+
 ## 2026-11-12: bookport 0.4.0, PostScript and EPS, PDF join, split and compress, and a hardening pass
 
 - **PDFs locked by permissions can be edited, joined, split and compressed** (`bookport.pdf.rewrite`): a PDF that opens with no password but may not be edited used to be refused outright. Now the result is locked again, with an empty user password, a random owner password nobody is told, the same /P permission bits (the fewest of them when several are joined) and AES-256 (revision 6), written from ISO 32000-2. A 3-page AES-256 file splits into 3 locked files and joins to 6 pages with /P unchanged; PyMuPDF and pdfium open and draw the results. PDFs that need a real password are still refused.
