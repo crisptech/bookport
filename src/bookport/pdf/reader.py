@@ -19,6 +19,7 @@ from pathlib import Path
 from .. import limits, markup
 from ..book import Book, Metadata, TocEntry
 from ..errors import BookportError, DRMError
+from . import xmp
 from .encodings import BASE_ENCODINGS, STANDARD, glyph_to_unicode
 from .parser import _CONTENT, Document, Ref, Stream, _literal, _name, content_tokens, named_dests, text_string
 
@@ -1114,19 +1115,27 @@ def _metadata(doc: Document) -> Metadata:
     if lang:
         md.language = text_string(lang)
     meta = r(doc.root.get("Metadata"))
-    if isinstance(meta, Stream) and (not md.title or not md.authors):
+    if isinstance(meta, Stream):
         try:
-            xmp = doc.decode(meta).decode("utf-8", "replace")
+            packet = doc.decode(meta)
+        except (BookportError, ValueError):
+            return md
+        try:
+            md.publisher, date = xmp.read_publication(packet)
+            if date:
+                md.date = date
+        except (BookportError, ET.ParseError, ValueError, LookupError):
+            pass
+        if not md.title or not md.authors:
+            text = packet.decode("utf-8", "replace")
             if not md.title:
-                t = re.search(r"<dc:title>.*?<rdf:li[^>]*>(.*?)</rdf:li>", xmp, re.DOTALL)
+                t = re.search(r"<dc:title>.*?<rdf:li[^>]*>(.*?)</rdf:li>", text, re.DOTALL)
                 if t:
                     md.title = markup.html.unescape(t.group(1)).strip() if hasattr(markup, "html") else t.group(1).strip()
             if not md.authors:
-                a = re.search(r"<dc:creator>.*?<rdf:li[^>]*>(.*?)</rdf:li>", xmp, re.DOTALL)
+                a = re.search(r"<dc:creator>.*?<rdf:li[^>]*>(.*?)</rdf:li>", text, re.DOTALL)
                 if a:
                     md.authors = [a.group(1).strip()]
-        except (BookportError, ValueError):
-            pass
     return md
 
 
