@@ -23,7 +23,7 @@ from pathlib import Path
 from .. import flow as flowmod
 from ..book import Book, is_external
 from ..errors import BookportError
-from . import textlayer, ttf
+from . import textlayer, ttf, xmp
 from .objects import Name, Ref, Writer
 
 PAGE_SIZES = {"phone": (252.0, 448.0), "ereader": (259.0, 346.0), "a5": (419.53, 595.28), "a4": (595.28, 841.89),
@@ -851,6 +851,9 @@ class Typesetter:
         if outline is not None:
             cat["Outlines"] = outline
             cat["PageMode"] = Name("UseOutlines")
+        if md.publisher or md.date:
+            cat["Metadata"] = w.stream(xmp.publication_packet(md.publisher, md.date),
+                                       {"Type": Name("Metadata"), "Subtype": Name("XML")}, compress=False)
         w.put(catalog, cat)
         now = datetime.datetime.now(datetime.timezone.utc).strftime("D:%Y%m%d%H%M%SZ")
         info = {"Title": md.title or "Untitled", "Producer": "bookport", "Creator": "bookport", "CreationDate": now,
