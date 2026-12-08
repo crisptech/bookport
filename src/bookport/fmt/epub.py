@@ -658,6 +658,10 @@ def _esc(s: str) -> str:
     return markup._esc_attr(markup.clean_text(s))
 
 
+def _esc_text(s: str) -> str:
+    return markup._esc_text(markup.clean_text(s))
+
+
 def _w3cdtf(date: str) -> str | None:
     d = date.strip()
     m = re.match(r"^(\d{4})(-\d{2})?(-\d{2})?", d)
@@ -690,48 +694,48 @@ def opf_document(book: Book, version, uid, modified, ids, props, nav_href, ncx_h
     scheme_uid = next((k for k, v in md.identifiers.items() if v == uid), "uuid")
     uid_text = f"urn:uuid:{uid}" if scheme_uid == "uuid" and not uid.startswith("urn:") else (
         f"urn:isbn:{uid}" if scheme_uid == "isbn" else uid)
-    out.append(f'    <dc:identifier id="uid">{_esc(uid_text)}</dc:identifier>\n')
+    out.append(f'    <dc:identifier id="uid">{_esc_text(uid_text)}</dc:identifier>\n')
     for scheme, value in md.identifiers.items():
         if value == uid:
             continue
         if v3:
             text = f"urn:isbn:{value}" if scheme == "isbn" else (f"urn:uuid:{value}" if scheme == "uuid" else (
                 value if scheme in ("url", "id") or value.lower().startswith(("urn:", "doi:")) else f"{scheme}:{value}"))
-            out.append(f"    <dc:identifier>{_esc(text)}</dc:identifier>\n")
+            out.append(f"    <dc:identifier>{_esc_text(text)}</dc:identifier>\n")
         else:
-            out.append(f'    <dc:identifier opf:scheme="{_esc(scheme)}">{_esc(value)}</dc:identifier>\n')
-    out.append(f"    <dc:title id=\"title\">{_esc(md.title)}</dc:title>\n")
+            out.append(f'    <dc:identifier opf:scheme="{_esc(scheme)}">{_esc_text(value)}</dc:identifier>\n')
+    out.append(f"    <dc:title id=\"title\">{_esc_text(md.title)}</dc:title>\n")
     if v3 and md.title_sort:
-        out.append(f'    <meta refines="#title" property="file-as">{_esc(md.title_sort)}</meta>\n')
-    out.append(f"    <dc:language>{_esc(md.language)}</dc:language>\n")
+        out.append(f'    <meta refines="#title" property="file-as">{_esc_text(md.title_sort)}</meta>\n')
+    out.append(f"    <dc:language>{_esc_text(md.language)}</dc:language>\n")
     for i, a in enumerate(md.authors):
         if v3:
-            out.append(f'    <dc:creator id="creator{i}">{_esc(a)}</dc:creator>\n')
+            out.append(f'    <dc:creator id="creator{i}">{_esc_text(a)}</dc:creator>\n')
             out.append(f'    <meta refines="#creator{i}" property="role" scheme="marc:relators">aut</meta>\n')
             if i == 0 and md.author_sort:
-                out.append(f'    <meta refines="#creator{i}" property="file-as">{_esc(md.author_sort)}</meta>\n')
+                out.append(f'    <meta refines="#creator{i}" property="file-as">{_esc_text(md.author_sort)}</meta>\n')
         else:
             fa = f' opf:file-as="{_esc(md.author_sort)}"' if i == 0 and md.author_sort else ""
-            out.append(f'    <dc:creator opf:role="aut"{fa}>{_esc(a)}</dc:creator>\n')
+            out.append(f'    <dc:creator opf:role="aut"{fa}>{_esc_text(a)}</dc:creator>\n')
     for c in md.contributors:
-        out.append(f"    <dc:contributor>{_esc(c)}</dc:contributor>\n")
+        out.append(f"    <dc:contributor>{_esc_text(c)}</dc:contributor>\n")
     if md.publisher:
-        out.append(f"    <dc:publisher>{_esc(md.publisher)}</dc:publisher>\n")
+        out.append(f"    <dc:publisher>{_esc_text(md.publisher)}</dc:publisher>\n")
     date = _w3cdtf(md.date) if md.date else None
     if date:
-        out.append(f"    <dc:date>{_esc(date)}</dc:date>\n")
+        out.append(f"    <dc:date>{_esc_text(date)}</dc:date>\n")
     if md.description:
-        out.append(f"    <dc:description>{_esc(md.description)}</dc:description>\n")
+        out.append(f"    <dc:description>{_esc_text(md.description)}</dc:description>\n")
     for s in md.subjects:
-        out.append(f"    <dc:subject>{_esc(s)}</dc:subject>\n")
+        out.append(f"    <dc:subject>{_esc_text(s)}</dc:subject>\n")
     if md.rights:
-        out.append(f"    <dc:rights>{_esc(md.rights)}</dc:rights>\n")
+        out.append(f"    <dc:rights>{_esc_text(md.rights)}</dc:rights>\n")
     if md.series:
         out.append(f'    <meta name="calibre:series" content="{_esc(md.series)}"/>\n')
         if md.series_index is not None:
             out.append(f'    <meta name="calibre:series_index" content="{md.series_index:g}"/>\n')
         if v3:
-            out.append(f'    <meta property="belongs-to-collection" id="series">{_esc(md.series)}</meta>\n')
+            out.append(f'    <meta property="belongs-to-collection" id="series">{_esc_text(md.series)}</meta>\n')
             out.append('    <meta refines="#series" property="collection-type">series</meta>\n')
             if md.series_index is not None:
                 out.append(f'    <meta refines="#series" property="group-position">{md.series_index:g}</meta>\n')
@@ -852,9 +856,9 @@ def ncx_document(book: Book, uid: str, ncx_href: str) -> bytes:
            f'    <meta name="dtb:uid" content="{_esc(_ncx_uid(book, uid))}"/>\n',
            f'    <meta name="dtb:depth" content="{depth}"/>\n',
            '    <meta name="dtb:totalPageCount" content="0"/>\n    <meta name="dtb:maxPageNumber" content="0"/>\n',
-           f"  </head>\n  <docTitle><text>{_esc(md.title)}</text></docTitle>\n"]
+           f"  </head>\n  <docTitle><text>{_esc_text(md.title)}</text></docTitle>\n"]
     for a in md.authors[:1]:
-        out.append(f"  <docAuthor><text>{_esc(a)}</text></docAuthor>\n")
+        out.append(f"  <docAuthor><text>{_esc_text(a)}</text></docAuthor>\n")
     out.append("  <navMap>\n")
     counter = [0]
     orders: dict[str, int] = {}  # entries with the same target must share a playOrder
@@ -871,7 +875,7 @@ def ncx_document(book: Book, uid: str, ncx_href: str) -> bytes:
         n = counter[0]
         href = e.href or (e.children[0].href if e.children else book.spine[0])
         pad = "  " * indent
-        out.append(f'{pad}<navPoint id="np{n}" playOrder="{order(href)}">\n{pad}  <navLabel><text>{_esc(" ".join((e.title or "Untitled").split()) or "Untitled")}</text></navLabel>\n')
+        out.append(f'{pad}<navPoint id="np{n}" playOrder="{order(href)}">\n{pad}  <navLabel><text>{_esc_text(" ".join((e.title or "Untitled").split()) or "Untitled")}</text></navLabel>\n')
         out.append(f'{pad}  <content src="{_esc(relative(ncx_href, href))}"/>\n')
         for c in e.children:
             point(c, indent + 1)
@@ -887,7 +891,7 @@ def ncx_document(book: Book, uid: str, ncx_href: str) -> bytes:
             value = f' value="{label}"' if label.isdigit() else ""
             ptype = "normal" if label.isdigit() else "front"
             out.append(f'    <pageTarget id="p{i}" type="{ptype}"{value} playOrder="{order(h)}"><navLabel><text>'
-                       f'{_esc(label or str(i))}</text></navLabel><content src="{_esc(relative(ncx_href, h))}"/></pageTarget>\n')
+                       f'{_esc_text(label or str(i))}</text></navLabel><content src="{_esc(relative(ncx_href, h))}"/></pageTarget>\n')
         out.append("  </pageList>\n")
     out.append("</ncx>\n")
     return "".join(out).encode("utf-8")

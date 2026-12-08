@@ -311,7 +311,7 @@ def _custom_props(md) -> str:
     """docProps/custom.xml for the metadata core.xml can't hold, or "" when there is none."""
     props = [("Publisher", md.publisher), ("ISBN", md.identifiers.get("isbn", "")), ("Series", md.series),
              ("Series index", f"{md.series_index:g}" if md.series and md.series_index is not None else "")]
-    body = "".join(f'<property fmtid="{CUSTOM_FMTID}" pid="{pid}" name="{name}"><vt:lpwstr>{markup._esc_text(value)}</vt:lpwstr>'
+    body = "".join(f'<property fmtid="{CUSTOM_FMTID}" pid="{pid}" name="{name}"><vt:lpwstr>{_esc_text(value)}</vt:lpwstr>'
                    "</property>" for pid, (name, value) in enumerate(((n, v) for n, v in props if v), 2))
     if not body:
         return ""
@@ -794,6 +794,10 @@ MAX_HEIGHT_EMU = int(8.5 * 914400)
 
 def _esc(s: str) -> str:
     return markup._esc_attr(markup.clean_text(s))
+
+
+def _esc_text(s: str) -> str:
+    return markup._esc_text(markup.clean_text(s))
 
 
 def _t(text: str) -> str:
@@ -1333,12 +1337,12 @@ def write(book: Book, path, **_) -> None:
     custom = _custom_props(md)
     core = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="{CP}" xmlns:dc="{DC}" '
             f'xmlns:dcterms="{DCTERMS}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-            f"<dc:title>{markup._esc_text(md.title)}</dc:title><dc:creator>{markup._esc_text('; '.join(md.authors))}</dc:creator>"
-            + (f"<dc:subject>{markup._esc_text(md.subjects[0])}</dc:subject>" if md.subjects else "")
-            + (f"<cp:keywords>{markup._esc_text(', '.join(md.subjects))}</cp:keywords>" if md.subjects else "")
-            + (f"<dc:description>{markup._esc_text(re.sub(r'<[^>]+>', '', md.description))}</dc:description>" if md.description else "")
-            + f"<dc:language>{_esc(lang)}</dc:language>"
-            + (f"<dc:identifier>{markup._esc_text(md.uid())}</dc:identifier>")
+            f"<dc:title>{_esc_text(md.title)}</dc:title><dc:creator>{_esc_text('; '.join(md.authors))}</dc:creator>"
+            + (f"<dc:subject>{_esc_text(md.subjects[0])}</dc:subject>" if md.subjects else "")
+            + (f"<cp:keywords>{_esc_text(', '.join(md.subjects))}</cp:keywords>" if md.subjects else "")
+            + (f"<dc:description>{_esc_text(re.sub(r'<[^>]+>', '', md.description))}</dc:description>" if md.description else "")
+            + f"<dc:language>{_esc_text(lang)}</dc:language>"
+            + (f"<dc:identifier>{_esc_text(md.uid())}</dc:identifier>")
             + f'<dcterms:created xsi:type="dcterms:W3CDTF">{created}</dcterms:created>'
             + f'<dcterms:modified xsi:type="dcterms:W3CDTF">{now}</dcterms:modified></cp:coreProperties>')
     app = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/'

@@ -14,6 +14,7 @@ import struct
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .. import limits, markup
@@ -1124,6 +1125,11 @@ def _metadata(doc: Document) -> Metadata:
             md.publisher, date = xmp.read_publication(packet)
             if date:
                 md.date = date
+                if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?", date):
+                    try:
+                        md.date = datetime.fromisoformat(date.removesuffix("Z")).date().isoformat()
+                    except ValueError:
+                        pass
         except (BookportError, ET.ParseError, ValueError, LookupError):
             pass
         if not md.title or not md.authors:
