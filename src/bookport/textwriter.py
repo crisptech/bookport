@@ -187,7 +187,7 @@ class TextWriter:
             if len(only) == 1 and only[0].tag == "math" and only[0].get("display") == "block" \
                     and not (el.text or "").strip() and not (only[0].tail or "").strip():
                 return self.math_block(only[0])
-            return self.paragraph(self.inlines(el).strip(), anchor)
+            return self.paragraph_block(el, anchor)
         if tag == "math":
             return self.math_block(el)
         if tag == "hr":
@@ -375,6 +375,9 @@ class TextWriter:
     # --- what subclasses write ----------------------------------------------------------------------
     def escape(self, s: str) -> str:
         return s
+
+    def paragraph_block(self, el: ET.Element, anchor: str | None) -> str:
+        return self.paragraph(self.inlines(el).strip(), anchor)
 
     def paragraph(self, text: str, anchor: str | None = None) -> str:
         return text

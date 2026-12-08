@@ -21,7 +21,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from .. import limits, markup, mathml
+from .. import css, limits, markup, mathml
 from ..book import Book, Metadata, relative, sniff_image
 from ..errors import BookportError, DRMError
 from ..textwriter import Table, TextWriter
@@ -487,6 +487,9 @@ def _for_office(el: ET.Element) -> ET.Element:
     return math
 
 
+_ODT_ALIGN = {"center": "center", "right": "end", "justify": "justify"}
+
+
 class _OdtWriter(TextWriter):
     def __init__(self, book: Book):
         super().__init__(book)
@@ -516,8 +519,16 @@ class _OdtWriter(TextWriter):
         return f'<text:p text:style-name="{style}">{inner}</text:p>'
 
     # blocks
-    def paragraph(self, text: str, anchor: str | None = None) -> str:
-        return f'<text:p text:style-name="Text_20_body">{self.bookmark(anchor)}{text}</text:p>'
+    def paragraph_block(self, el: ET.Element, anchor: str | None) -> str:
+        styles = css.parse_declarations(el.get("style", ""))
+        align, _ = styles.get("text-align", ("", False))
+        odt_align = _ODT_ALIGN.get(align.lower())
+        if not odt_align:
+            return super().paragraph_block(el, anchor)
+        return self.paragraph(self.inlines(el).strip(), anchor, style=f"Text_20_body_{odt_align}")
+
+    def paragraph(self, text: str, anchor: str | None = None, style: str = "Text_20_body") -> str:
+        return f'<text:p text:style-name="{style}">{self.bookmark(anchor)}{text}</text:p>'
 
     def heading(self, level: int, text: str, anchor: str | None) -> str:
         return (f'<text:h text:style-name="Heading_20_{level}" text:outline-level="{level}">'
@@ -534,7 +545,7 @@ class _OdtWriter(TextWriter):
         return self.code_block(text, "")
 
     def quote(self, inner: str) -> str:
-        return re.sub(r'<text:p text:style-name="Text_20_body"', '<text:p text:style-name="Quotations"', inner)
+        return inner.replace('<text:p text:style-name="Text_20_body', '<text:p text:style-name="Quotations')
 
     def list_item(self, li: ET.Element) -> str:
         return self.blocks(li) if self.has_blocks(li) else self.para(self.inlines(li), "List_20_Contents")
@@ -782,7 +793,10 @@ _AUTOMATIC = (
     '<style:graphic-properties style:vertical-pos="top" style:vertical-rel="baseline"/></style:style>'
     f'<text:list-style style:name="L1">{_list_levels(True)}</text:list-style>'
     f'<text:list-style style:name="L2">{_list_levels(False)}</text:list-style>'
-    "</office:automatic-styles>")
+    + "".join(f'<style:style style:name="{parent}_{align}" style:family="paragraph" style:parent-style-name="{parent}">'
+              f'<style:paragraph-properties fo:text-align="{align}"/></style:style>'
+              for parent in ("Text_20_body", "Quotations") for align in _ODT_ALIGN.values())
+    + "</office:automatic-styles>")
 
 
 def _para_style(name: str, display: str, parent: str = "Standard", para: str = "", text: str = "",
