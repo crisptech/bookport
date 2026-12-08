@@ -4,8 +4,8 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
-- **Fixed: ODT export** preserves centered, right-aligned and justified paragraphs.
-- **Fixed:** PDF conversion preserves the book’s publisher and publication date without changing the PDF creation date.
+- **Fixed: ODT export** preserves centered, right-aligned and justified paragraphs. Contributed by [@kilisamemarisaaa](https://github.com/kilisamemarisaaa) in [#19](https://github.com/crisptech/bookport/pull/19).
+- **Fixed: PDF conversion keeps the book's publisher and publication date** without changing the PDF creation date. Contributed by [@sanda-tt](https://github.com/sanda-tt) in [#17](https://github.com/crisptech/bookport/pull/17).
 - **Fixed: control characters and `]]>` in book metadata** no longer produce unreadable DOCX (`docProps/core.xml`) or EPUB files. Contributed by [@helmipradita](https://github.com/helmipradita) in [#18](https://github.com/crisptech/bookport/pull/18).
 
 ## 2026-11-12: bookport 0.4.0, PostScript and EPS, PDF join, split and compress, and a hardening pass
