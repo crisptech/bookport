@@ -4,6 +4,7 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
+- **Fixed: FB2 subjects** all survive a conversion. A subject is written as a genre only when it is one of FictionBook's genre codes (there is no limit of five), the others are written as keywords, and a book without a genre code gets the schema's `unrecognised` in place of an invented `prose` that read back as a subject.
 - **Fixed: ODT export** preserves centered, right-aligned and justified paragraphs. Contributed by [@kilisamemarisaaa](https://github.com/kilisamemarisaaa) in [#19](https://github.com/crisptech/bookport/pull/19).
 - **Fixed: PDF conversion keeps the book's publisher and publication date** without changing the PDF creation date. Contributed by [@sanda-tt](https://github.com/sanda-tt) in [#17](https://github.com/crisptech/bookport/pull/17).
 - **Fixed: control characters and `]]>` in book metadata** no longer produce unreadable DOCX (`docProps/core.xml`) or EPUB files. Contributed by [@helmipradita](https://github.com/helmipradita) in [#18](https://github.com/crisptech/bookport/pull/18).
