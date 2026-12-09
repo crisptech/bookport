@@ -4,7 +4,7 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
-- **Fixed: Word tables and page breaks.** A cell merged down keeps its `rowspan` when a DOCX is read, so the cells beside it stay in their columns, and a page break in the middle of a paragraph no longer joins the words on its two sides.
+- **Fixed: Word tables and page breaks.** A cell merged down keeps its `rowspan` when a DOCX is read, so the cells beside it stay in their columns, and a page break in the middle of a paragraph no longer joins the words on its two sides. Contributed by [@dongheun89](https://github.com/dongheun89) in [#21](https://github.com/crisptech/bookport/pull/21).
 - **Fixed: FB2 subjects** all survive a conversion. A subject is written as a genre only when it is one of FictionBook's genre codes (there is no limit of five), the others are written as keywords, and a book without a genre code gets the schema's `unrecognised` in place of an invented `prose` that read back as a subject. Contributed by [@dongheun89](https://github.com/dongheun89) in [#20](https://github.com/crisptech/bookport/pull/20).
 - **Fixed: ODT export** preserves centered, right-aligned and justified paragraphs. Contributed by [@kilisamemarisaaa](https://github.com/kilisamemarisaaa) in [#19](https://github.com/crisptech/bookport/pull/19).
 - **Fixed: PDF conversion keeps the book's publisher and publication date** without changing the PDF creation date. Contributed by [@sanda-tt](https://github.com/sanda-tt) in [#17](https://github.com/crisptech/bookport/pull/17).
