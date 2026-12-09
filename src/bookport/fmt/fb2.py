@@ -120,10 +120,11 @@ def _read_description(book, desc, binaries):
         ann = ti.find("annotation")
         if ann is not None:
             md.description = "".join(f"<p>{markup.escape(_t(p))}</p>" for p in ann.iter("p")) or _t(ann)
-        md.subjects = [_t(g) for g in ti.findall("genre") if _t(g)]
-        kw = _t(ti.find("keywords"))
-        if kw:
-            md.subjects += [k.strip() for k in kw.split(",") if k.strip() and k.strip() not in md.subjects]
+        keywords = [k.strip() for k in _t(ti.find("keywords")).split(",") if k.strip()]
+        # "unrecognised" says the book has no genre, so it is not a subject; a genre that is also a
+        # keyword keeps its place among the keywords
+        genres = [_t(g) for g in ti.findall("genre") if _t(g) not in ("", _NO_GENRE, *keywords)]
+        md.subjects = list(dict.fromkeys(genres + keywords))
         date = ti.find("date")
         if date is not None:
             md.date = date.get("value") or _t(date)
@@ -475,6 +476,41 @@ def write(book: Book, path, fmt: str = "fb2", **_) -> None:
     Path(path).write_bytes(data)
 
 
+# The genre codes FictionBookGenres.xsd lists. A <genre> holds one of these and nothing else, so only a
+# subject that is one of them is written as a genre; every subject is also a keyword when any is not a code.
+_GENRES = frozenset({
+    "accounting", "adv_animal", "adv_geo", "adv_history", "adv_maritime", "adv_western", "adventure", "antique",
+    "antique_ant", "antique_east", "antique_european", "antique_myths", "antique_russian", "aphorism_quote",
+    "architecture_book", "auto_regulations", "banking", "beginning_authors", "child_adv", "child_det",
+    "child_education", "child_prose", "child_sf", "child_tale", "child_verse", "children", "cinema_theatre",
+    "city_fantasy", "comp_db", "comp_hard", "comp_osnet", "comp_programming", "comp_soft", "comp_www",
+    "computers", "design", "det_action", "det_classic", "det_crime", "det_espionage", "det_hard", "det_history",
+    "det_irony", "det_police", "det_political", "detective", "dragon_fantasy", "dramaturgy", "economics",
+    "essays", "fantasy_fight", "foreign_action", "foreign_adventure", "foreign_antique", "foreign_business",
+    "foreign_children", "foreign_comp", "foreign_contemporary", "foreign_contemporary_lit", "foreign_desc",
+    "foreign_detective", "foreign_dramaturgy", "foreign_edu", "foreign_fantasy", "foreign_home",
+    "foreign_humor", "foreign_language", "foreign_love", "foreign_novel", "foreign_other", "foreign_poetry",
+    "foreign_prose", "foreign_psychology", "foreign_publicism", "foreign_religion", "foreign_sf", "geo_guides",
+    "geography_book", "global_economy", "historical_fantasy", "home", "home_cooking", "home_crafts", "home_diy",
+    "home_entertain", "home_garden", "home_health", "home_pets", "home_sex", "home_sport", "humor",
+    "humor_anecdote", "humor_fantasy", "humor_prose", "humor_verse", "industries", "job_hunting",
+    "love_contemporary", "love_detective", "love_erotica", "love_fantasy", "love_history", "love_sf",
+    "love_short", "magician_book", "management", "marketing", "military_special", "music_dancing", "narrative",
+    "newspapers", "nonf_biography", "nonf_criticism", "nonf_publicism", "nonfiction", "org_behavior",
+    "paper_work", "pedagogy_book", "periodic", "personal_finance", "poetry", "popadanec", "popular_business",
+    "prose_classic", "prose_counter", "prose_history", "prose_military", "prose_rus_classic",
+    "prose_su_classics", "psy_alassic", "psy_childs", "psy_generic", "psy_personal", "psy_sex_and_family",
+    "psy_social", "psy_theraphy", "real_estate", "ref_dict", "ref_encyc", "ref_guide", "ref_ref", "reference",
+    "religion", "religion_esoterics", "religion_rel", "religion_self", "russian_contemporary",
+    "russian_fantasy", "sci_biology", "sci_chem", "sci_culture", "sci_history", "sci_juris", "sci_linguistic",
+    "sci_math", "sci_medicine", "sci_philosophy", "sci_phys", "sci_politics", "sci_religion", "sci_tech",
+    "science", "sf", "sf_action", "sf_cyberpunk", "sf_detective", "sf_fantasy", "sf_heroic", "sf_history",
+    "sf_horror", "sf_humor", "sf_social", "sf_space", "short_story", "sketch", "small_business",
+    "sociology_book", "stock", "thriller", "unrecognised", "upbringing_book", "vampire_book", "visual_arts",
+})
+_NO_GENRE = "unrecognised"  # the schema's own code for "none of the others": a book needs one <genre>
+
+
 def to_bytes(book: Book) -> bytes:
     from ..flow import book_blocks
     w = _Writer(book)
@@ -484,8 +520,8 @@ def to_bytes(book: Book) -> bytes:
     esc = markup._esc_text
     out.append('<?xml version="1.0" encoding="utf-8"?>\n')
     out.append(f'<FictionBook xmlns="{FB2_NS}" xmlns:l="{XLINK}">\n<description>\n<title-info>\n')
-    genres = [s for s in md.subjects if re.fullmatch(r"[a-z_]+", s)] or ["prose"]
-    for g in genres[:5]:
+    genres = [s for s in dict.fromkeys(md.subjects) if s in _GENRES and s != _NO_GENRE]
+    for g in genres or [_NO_GENRE]:
         out.append(f"<genre>{esc(g)}</genre>\n")
     for a in md.authors or ["Unknown"]:
         out.append("<author>" + _author_xml(a) + "</author>\n")
@@ -494,7 +530,8 @@ def to_bytes(book: Book) -> bytes:
         desc = re.sub(r"<[^>]+>", "\n", md.description)
         paras = [" ".join(p.split()) for p in desc.split("\n") if p.strip()]
         out.append("<annotation>" + "".join(f"<p>{esc(p)}</p>" for p in paras) + "</annotation>\n")
-    keywords = [s for s in md.subjects if s not in genres]
+    # when some subjects are not genre codes, the keywords hold all of them, so their order survives
+    keywords = md.subjects if len(genres) < len(md.subjects) else []
     if keywords:
         out.append(f"<keywords>{esc(', '.join(keywords))}</keywords>\n")
     if md.date:
