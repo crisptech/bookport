@@ -332,6 +332,7 @@ class _Converter:
         self.notes_doc = None
         self.size = 0
         self.field = None
+        self.words_before_break = self.break_pending = False
         # text boxes (and floating pictures) waiting for their paragraph to end: (position, order, kind, element)
         self.boxes: list[tuple[tuple[float, float] | None, int, str, ET.Element]] = []
         self.box_depth = 0
@@ -506,17 +507,29 @@ class _Converter:
 
     def table(self, tbl, parent):
         table = ET.SubElement(parent, "table")
+        merging: dict[int, ET.Element] = {}  # grid column -> the cell a vertical merge started in
         for tr in tbl.findall(w("tr")):
             row = ET.SubElement(table, "tr")
+            col = 0
             for tc in tr.findall(w("tc")):
                 tcpr = tc.find(w("tcPr"))
                 vmerge = tcpr.find(w("vMerge")) if tcpr is not None else None
-                if vmerge is not None and vmerge.get(w("val")) not in ("restart",):
-                    continue  # continuation of a vertically merged cell
+                span = max(markup.whole(_wval(tcpr, "gridSpan")) or 1, 1)
+                at, col = col, col + span
+                if vmerge is not None and vmerge.get(w("val")) != "restart" and at in merging:
+                    # the next row of a cell merged down: the cell above grows, and takes this place
+                    above = merging[at]
+                    above.set("rowspan", str((markup.whole(above.get("rowspan")) or 1) + 1))
+                    continue
                 cell = ET.SubElement(row, "td")
-                span = _wval(tcpr, "gridSpan")
-                if (markup.whole(span) or 0) > 1:
-                    cell.set("colspan", str(markup.whole(span)))
+                if span > 1:
+                    cell.set("colspan", str(span))
+                if vmerge is not None and vmerge.get(w("val")) == "restart":
+                    merging[at] = cell
+                else:
+                    merging.pop(at, None)
+                    if vmerge is not None:
+                        continue  # a continuation with nothing above it: an empty cell keeps the columns
                 saved = self.list_stack
                 self.list_stack = []
                 for c in tc:
@@ -534,6 +547,8 @@ class _Converter:
     def runs(self, p, target, sid):
         base_bold = bool(self.styles.prop(sid, "bold"))
         base_italic = bool(self.styles.prop(sid, "italic"))
+        # a page break between words of one paragraph: see run()
+        self.words_before_break = self.break_pending = False
         self._inline(p, target, sid, base_bold, base_italic, link=None)
 
     def _inline(self, el, target, sid, bold, italic, link):
@@ -636,11 +651,18 @@ class _Converter:
         for c in r:
             tag = c.tag
             if tag == w("t"):
+                if c.text and self.break_pending:
+                    # the page break is not kept, but the words on its two sides stay apart
+                    ET.SubElement(dest, "br")
+                    self.break_pending = False
+                self.words_before_break = self.words_before_break or bool(c.text)
                 markup.append_text(dest, c.text or "")
             elif tag == w("tab"):
                 markup.append_text(dest, "\t")
             elif tag in (w("br"), w("cr")):
                 if c.get(w("type")) == "page":
+                    # alone in its paragraph, or at either end, it leaves nothing behind
+                    self.break_pending = self.words_before_break
                     continue
                 ET.SubElement(dest, "br")
             elif tag == w("noBreakHyphen"):
