@@ -510,7 +510,8 @@ class _Converter:
         merging: dict[int, ET.Element] = {}  # grid column -> the cell a vertical merge started in
         for tr in tbl.findall(w("tr")):
             row = ET.SubElement(table, "tr")
-            col = 0
+            # a shifted row says how many grid columns it leaves empty before its first cell
+            col = max(markup.whole(_wval(tr.find(w("trPr")), "gridBefore")) or 0, 0)
             for tc in tr.findall(w("tc")):
                 tcpr = tc.find(w("tcPr"))
                 vmerge = tcpr.find(w("vMerge")) if tcpr is not None else None

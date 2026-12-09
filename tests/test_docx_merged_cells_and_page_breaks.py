@@ -93,6 +93,29 @@ def test_a_merged_cell_that_also_spans_columns_keeps_both(tmp_path):
     assert rows(html)[1] == "<td>C2</td>"
 
 
+def test_a_merge_under_a_row_shifted_with_grid_before_lands_on_the_right_cell(tmp_path):
+    # Row 2 skips the first grid column (w:gridBefore), so its one continuation cell is in column 2.
+    shifted = '<w:trPr><w:gridBefore w:val="1"/></w:trPr>'
+    table = (f"<w:tbl><w:tr>{tc('A1', RESTART)}{tc('B1', RESTART)}</w:tr>"
+             f"<w:tr>{shifted}{tc('', CONTINUE)}</w:tr></w:tbl>")
+
+    _book, html = read(tmp_path, table)
+
+    assert rows(html)[0] == '<td>A1</td><td rowspan="2">B1</td>'
+
+
+def test_grid_before_also_places_a_merge_that_starts_in_the_shifted_row(tmp_path):
+    shifted = '<w:trPr><w:gridBefore w:val="1"/></w:trPr>'
+    table = (f"<w:tbl><w:tr>{tc('A1')}{tc('B1')}</w:tr>"
+             f"<w:tr>{shifted}{tc('B2', RESTART)}</w:tr>"
+             f"<w:tr>{tc('A3')}{tc('', CONTINUE)}</w:tr></w:tbl>")
+
+    _book, html = read(tmp_path, table)
+
+    assert '<td rowspan="2">B2</td>' in rows(html)[1]
+    assert rows(html)[2] == "<td>A3</td>"
+
+
 def test_a_continuation_with_no_cell_above_it_keeps_the_columns(tmp_path):
     table = f"<w:tbl><w:tr>{tc('', CONTINUE)}{tc('B1')}</w:tr><w:tr>{tc('A2')}{tc('B2')}</w:tr></w:tbl>"
 
