@@ -394,6 +394,8 @@ class _Converter:
             if num_id and num_id != "0":
                 container = self.list_item(num_id, ilvl, parent)
                 el = ET.SubElement(container, "li")
+                if _on(ppr, "bidi"):
+                    el.set("dir", "rtl")
                 self.runs(p, el, sid)
                 if self.boxes:
                     self.flush_boxes(el, el)
@@ -427,6 +429,8 @@ class _Converter:
                 style.append(f"text-indent: -{markup.whole(hang) / 20:g}pt")
         if style:
             el.set("style", "; ".join(style))
+        if _on(ppr, "bidi"):
+            el.set("dir", "rtl")  # a right-to-left paragraph, as Word marks it
         self.runs(p, el, sid)
         if self.boxes:
             self.flush_boxes(el, parent)
@@ -900,7 +904,7 @@ class _DocxWriter:
                 f'<a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/>'
                 f'</a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
 
-    def runs(self, runs, targets, code: bool = False) -> str:
+    def runs(self, runs, targets, code: bool = False, rtl: bool = False) -> str:
         out = []
         for r in runs:
             for a in r.anchors:
@@ -948,6 +952,8 @@ class _DocxWriter:
                 props.append('<w:vertAlign w:val="superscript"/>')
             elif r.sub:
                 props.append('<w:vertAlign w:val="subscript"/>')
+            if rtl:
+                props.append("<w:rtl/>")  # the run's characters belong to a right-to-left paragraph
             rpr = f"<w:rPr>{''.join(props)}</w:rPr>" if props else ""
             parts = r.text.split("\n")
             body = "<w:br/>".join(_t(p) for p in parts)
@@ -1011,6 +1017,8 @@ class _DocxWriter:
         align = {"center": "center", "right": "right", "justify": "both"}.get(b.align)
         if b.kind == "image":
             align = "center"
+        if b.direction == "rtl":
+            ppr.append("<w:bidi/>")  # the paragraph runs right to left: Word sets it flush right
         if align:
             ppr.append(f'<w:jc w:val="{align}"/>')
         left = b.margin_left * 240 if b.margin_left else 0
@@ -1041,7 +1049,7 @@ class _DocxWriter:
             if b.kind == "h":  # the heading style is bold already: bold runs would read as strong text
                 from dataclasses import replace
                 runs = [replace(r, bold=False) for r in runs]
-            content = marker + self.runs(runs, targets, code=b.kind == "pre")
+            content = marker + self.runs(runs, targets, code=b.kind == "pre", rtl=b.direction == "rtl")
         return f"<w:p>{ppr_xml}{bms}{content}</w:p>"
 
     def document(self) -> str:

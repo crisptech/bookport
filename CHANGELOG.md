@@ -4,6 +4,8 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
+- **Fixed: a DOCX paragraph's direction, in both directions.** A paragraph marked `dir="rtl"` (or `direction: rtl` in CSS) is written with `<w:bidi/>` and its runs with `<w:rtl/>`, so Word shows it right to left instead of flush left, and a DOCX paragraph with `<w:bidi/>` is read back with `dir="rtl"`.
+
 - **Fixed: Word tables and page breaks.** A cell merged down keeps its `rowspan` when a DOCX is read, so the cells beside it stay in their columns, and a page break in the middle of a paragraph no longer joins the words on its two sides. Contributed by [@dongheun89](https://github.com/dongheun89) in [#21](https://github.com/crisptech/bookport/pull/21).
 - **Fixed: FB2 subjects** all survive a conversion. A subject is written as a genre only when it is one of FictionBook's genre codes (there is no limit of five), the others are written as keywords, and a book without a genre code gets the schema's `unrecognised` in place of an invented `prose` that read back as a subject. Contributed by [@dongheun89](https://github.com/dongheun89) in [#20](https://github.com/crisptech/bookport/pull/20).
 - **Fixed: ODT export** preserves centered, right-aligned and justified paragraphs. Contributed by [@kilisamemarisaaa](https://github.com/kilisamemarisaaa) in [#19](https://github.com/crisptech/bookport/pull/19).
