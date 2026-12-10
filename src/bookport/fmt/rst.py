@@ -12,6 +12,7 @@ section for big files, links fixed across documents, local pictures pulled in).
 
 from __future__ import annotations
 
+import ast
 import copy
 import csv
 import re
@@ -1269,7 +1270,15 @@ class _Rst:
         text = read_include(self.base_dirs[-1], name, self.top, self.lost, self.seen, count=self.include_count)
         if text is None:
             return
-        lines = _slice_lines(_lines(text), opts)
+        lines = _lines(text)
+        if opts.get("pyobject"):  # first, as in Sphinx: the other options then count within the object
+            found = _pyobject_lines(lines, opts["pyobject"].strip())
+            if found is None:
+                self.drop("pyobject", "literalinclude :pyobject: didn't find the object, or the file isn't Python "
+                                      "that parses; the whole file was included")
+            else:
+                lines = found
+        lines = _slice_lines(lines, opts)
         if opts.get("lines"):
             keep: list[str] = []
             for part in opts["lines"].split(","):
@@ -1278,8 +1287,6 @@ class _Rst:
                 hi = _int(b, len(lines)) if _ else lo
                 keep += lines[lo - 1:hi]
             lines = keep
-        if opts.get("pyobject"):
-            self.drop("pyobject", "literalinclude :pyobject: isn't supported; the whole file was included")
         if opts.get("dedent", "").isdigit():
             k = _int(opts["dedent"], 0)
             lines = [s[k:] if s[:k].strip() == "" else s.lstrip() for s in lines]
@@ -1906,6 +1913,34 @@ def _directive_parts(first: str, body: list[str], content_first: bool = False, m
     while content and not content[-1].strip():
         content.pop()
     return "\n".join(s.strip() for s in args), opts, _dedent(content)
+
+
+def _pyobject_lines(lines: list[str], dotted: str) -> list[str] | None:
+    """The lines of one Python function or class, named the way Sphinx's ``:pyobject:`` names it
+    (``func``, ``Class`` or ``Class.method``), from its first decorator to its last line. None
+    when the text doesn't parse as Python or has no such object."""
+    try:
+        node: ast.AST = ast.parse("\n".join(lines))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    kinds = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+    def definitions(body):
+        # what a scope defines, also inside its if, try, with and loop blocks, but not inside another definition
+        for stmt in body:
+            if isinstance(stmt, kinds):
+                yield stmt
+            else:
+                for field in ("body", "orelse", "finalbody", "handlers", "cases"):
+                    yield from definitions(getattr(stmt, field, None) or [])
+
+    for part in dotted.split("."):
+        matches = [d for d in definitions(getattr(node, "body", [])) if d.name == part]
+        if not matches:
+            return None
+        node = matches[-1]  # a name defined twice means its last definition, as it does when the file runs
+    first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+    return lines[first - 1:node.end_lineno]
 
 
 def _slice_lines(lines: list[str], opts: dict) -> list[str]:
