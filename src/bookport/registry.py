@@ -241,6 +241,11 @@ def read(path: str | os.PathLike, fmt: str | None = None, **options) -> Book:
     if entry is None or not entry[2]:
         raise BookportError(f"bookport can't read {fmt.upper()} files")
     module = _module(entry[0])
+    allowed = read_options(fmt)
+    unknown = sorted(set(options) - allowed)
+    if unknown:
+        known = ", ".join(sorted(allowed)) or "none"
+        raise BookportError(f"Unknown option for {fmt.upper()}: {', '.join(unknown)} (options: {known})")
     with limits.reading():
         try:
             book = module.read(path, **options) if options else module.read(path)
@@ -391,6 +396,18 @@ def _umask() -> int:
 _UMASK = _umask()  # read once: setting it per write briefly changed it for every thread in the process
 
 
+def read_options(fmt: str) -> set[str]:
+    """The options a format's reader takes (its keyword parameters that have a default)."""
+    import inspect
+    entry = FORMATS.get(fmt)
+    if entry is None or not entry[2]:
+        return set()
+    params = inspect.signature(_module(entry[0]).read).parameters
+    return {n for n, p in params.items()
+            if p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is not p.empty} - {
+                "path", "path_or_file", "root"}
+
+
 def write_options(fmt: str) -> set[str]:
     """The options a format's writer takes (its keyword parameters)."""
     import inspect
@@ -414,11 +431,17 @@ def _takes_fmt(module) -> bool:
 def convert(src, dst, fmt: str | None = None, **options) -> Path:
     """Read ``src`` and write it to ``dst`` (format from ``fmt`` or ``dst``'s extension).
 
+    Options that the source format's reader takes (``encoding`` for a TXT file, say) go to the reader;
+    the rest go to the writer, which refuses the ones it does not know.
+
     PostScript or EPS to PDF, with no options, goes straight through ``bookport.ps.to_pdf``: every page as it was
     drawn, not reflowed as a book."""
     target = (fmt or Path(dst).suffix.lstrip(".")).lower()
     if target == "pdf" and not options and Path(src).is_file() and detect(src) in ("ps", "eps"):
         from . import ps
         return Path(ps.to_pdf(src, dst))
-    book = read(src)
+    source_fmt = "cbz" if Path(src).is_dir() else detect(src)
+    reader_options = read_options(source_fmt)
+    to_reader = {k: options.pop(k) for k in list(options) if k in reader_options}
+    book = read(src, **to_reader)
     return write_book(book, dst, fmt, **options)

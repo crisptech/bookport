@@ -69,14 +69,41 @@ _DECL = re.compile(rb"^\s*<\?xml[^>]*encoding=[\"']([A-Za-z0-9._-]+)", re.IGNORE
 _META_CHARSET = re.compile(rb"<meta[^>]+charset=[\"']?([A-Za-z0-9._-]+)", re.IGNORECASE)
 
 
+def bomless_utf16(data: bytes) -> str | None:
+    """Text of a BOM-less UTF-16 file, or None when the bytes are not UTF-16.
+
+    Without a BOM, UTF-16 can only be recognised by its shape: the high byte of every character in the
+    ASCII range is a NUL, so the NUL bytes all fall in one of the two byte positions, which UTF-8 never
+    does (0x00 does not occur inside a UTF-8 sequence). The decode is the second half of the check: a
+    wrong guess leaves NULs or unprintable characters behind, and that is refused."""
+    pairs = len(data) // 2
+    if pairs < 4 or len(data) % 2:
+        return None
+    at_even = data[0::2].count(0) / pairs
+    at_odd = data[1::2].count(0) / pairs
+    if max(at_even, at_odd) < 0.05 or min(at_even, at_odd) > 0.5:
+        return None
+    try:
+        text = data.decode("utf-16-le" if at_odd > at_even else "utf-16-be")
+    except UnicodeDecodeError:
+        return None
+    sample = text[:512]
+    if "\x00" in sample or sum(ch.isprintable() or ch in "\t\r\n" for ch in sample) < len(sample) * 0.95:
+        return None
+    return text
+
+
 def decode(data: bytes | str, default: str = "utf-8") -> str:
-    """Bytes to text, by BOM, XML declaration or <meta charset>, then UTF-8, then Windows-1252."""
+    """Bytes to text, by BOM, then UTF-16 without one, an XML declaration or <meta charset>, UTF-8, Windows-1252."""
     if isinstance(data, str):
         return data
     if data[:3] == b"\xef\xbb\xbf":
         return data[3:].decode("utf-8", "replace")
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data.decode("utf-16", "replace")
+    utf16 = bomless_utf16(data)
+    if utf16 is not None:
+        return utf16
     head = data[:2048]
     m = _DECL.match(head) or _META_CHARSET.search(head)
     names = [m.group(1).decode("ascii").lower()] if m else []
