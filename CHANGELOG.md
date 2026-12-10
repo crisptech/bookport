@@ -4,6 +4,7 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
+- **Fixed: merged table cells in RTF and FB2.** A cell that spans columns or rows is written as one merged cell (`\clmgf` and `\clvmgf` in RTF, `colspan` and `rowspan` in FB2), where it used to be written as an ordinary cell, which moved the cells after it into the wrong columns. Merged cells are now also read from RTF.
 - **Fixed: a DOCX paragraph's direction, in both directions.** A paragraph marked `dir="rtl"` (or `direction: rtl` in CSS) is written with `<w:bidi/>` and its runs with `<w:rtl/>`, so Word shows it right to left instead of flush left, and a DOCX paragraph with `<w:bidi/>` is read back with `dir="rtl"`.
 - **Added: `literalinclude` with `:pyobject:` in reStructuredText.** `:pyobject: Class.method` includes that one function, method or class from a Python file, with its decorators, as Sphinx does, where the whole file used to be included. `:lines:` and the other options then count within it. If the name is not found the whole file is still included, with a note in `Book.lost`.
 - **Fixed: Word tables and page breaks.** A cell merged down keeps its `rowspan` when a DOCX is read, so the cells beside it stay in their columns, and a page break in the middle of a paragraph no longer joins the words on its two sides. Contributed by [@dongheun89](https://github.com/dongheun89) in [#21](https://github.com/crisptech/bookport/pull/21).
