@@ -30,6 +30,9 @@ SPECIAL = {"emdash": "\u2014", "endash": "\u2013", "lquote": "\u2018", "rquote":
            "rdblquote": "\u201d", "bullet": "\u2022", "tab": "\t", "emspace": "\u2003", "enspace": "\u2002",
            "qmspace": "\u2005", "zwj": "\u200d", "zwnj": "\u200c", "ltrmark": "", "rtlmark": "", "chftn": ""}
 
+# A list marker that counts: "1.", "12)", "a.", "iv." — anything else is a bullet
+_ORDERED_MARKER = re.compile(r"^(?:\d{1,3}|[A-Za-z]|[ivxlcdmIVXLCDM]{2,})[.)]$")
+
 _TOKEN = re.compile(rb"\\([a-zA-Z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z])|([{}])|([^\\{}\r\n]+)|\r?\n|\r")
 
 
@@ -108,7 +111,8 @@ class _Parser:
 
     @staticmethod
     def _new_pprops():
-        return {"align": "", "li": 0, "fi": 0, "style": 0, "outline": None, "intbl": False, "pagebreak": False}
+        return {"align": "", "li": 0, "fi": 0, "style": 0, "outline": None, "intbl": False, "pagebreak": False,
+                "ls": 0, "ilvl": 0, "marker": "", "ordered": False}
 
     def parse(self):
         stack: list[_State] = []
@@ -153,6 +157,9 @@ class _Parser:
                 return
             if d == "fldinst":
                 field["instr"] += text
+                return
+            if d == "listtext":
+                dest_text.append(text)
                 return
             if d in ("bkmkstart", "sn", "sv"):
                 dest_text.append(text)
@@ -236,6 +243,11 @@ class _Parser:
                     dest_text = []
                     if name:
                         self.cur_runs.append(("", ("anchor", name)))
+                elif ending == "listtext":
+                    marker = "".join(dest_text).strip()
+                    dest_text = []
+                    self.pprops["marker"] = marker
+                    self.pprops["ordered"] = bool(_ORDERED_MARKER.match(marker))
                 elif ending == "fldinst" and field is not None:
                     mm = re.search(r'HYPERLINK\s+(\\l\s+)?"?([^"\s]+)"?', field["instr"])
                     if mm:
@@ -447,6 +459,14 @@ class _Parser:
                 self.pprops["fi"] = n
             elif w == "s" and n is not None:
                 self.pprops["style"] = n
+            elif w == "ls" and n is not None:
+                self.pprops["ls"] = n
+            elif w == "ilvl" and n is not None:
+                self.pprops["ilvl"] = n
+            elif w == "listtext":
+                state.dest = "listtext"
+                group_dest[-1] = "listtext"
+                dest_text = []
             elif w == "outlinelevel" and n is not None:
                 self.pprops["outline"] = n
             elif w == "pagebb":
@@ -588,6 +608,24 @@ def _emit(book: Book, p: _Parser) -> None:
                 br = ET.SubElement(target, "br")
                 br.tail = part
 
+    # An open list per nesting level, each entry with its <ul>/<ol> and its last <li>, so a deeper
+    # \\ilvl nests inside the item above it and a change of kind (bullet to number) starts a new list.
+    lists: list[dict] = []
+
+    def list_item(props, runs):
+        level = int(props.get("ilvl") or 0)
+        kind = "ol" if props.get("ordered") else "ul"
+        while lists and lists[-1]["level"] > level:
+            lists.pop()
+        if lists and lists[-1]["level"] == level and lists[-1]["kind"] != kind:
+            lists.pop()
+        if not lists or lists[-1]["level"] < level:
+            parent = lists[-1]["item"] if lists else body
+            lists.append({"level": level, "kind": kind, "list": ET.SubElement(parent, kind), "item": None})
+        item = ET.SubElement(lists[-1]["list"], "li")
+        lists[-1]["item"] = item
+        fill(item, runs)
+        return item
     def cell_into(td, cell, merged=False):
         """A cell's paragraphs into td, a line break between them. ``merged``: the cell is the rest
         of a merged one. Writers leave those empty, but text one does hold is kept, on a new line."""
@@ -600,6 +638,7 @@ def _emit(book: Book, p: _Parser) -> None:
 
     for para in p.paras:
         if "table" in para:
+            lists.clear()
             table = ET.SubElement(body, "table")
             above: dict[int, ET.Element] = {}  # right edge -> the cell that a \clvmrg below it extends
             for row, merges in zip(para["table"], para["merges"]):
@@ -629,12 +668,18 @@ def _emit(book: Book, p: _Parser) -> None:
         props = para["props"]
         level = heading_level(props)
         if (props.get("pagebreak") or level == 1) and size > 20000:
+            lists.clear()
             root, body = markup.new_document(book.metadata.title, lang)
             docs.append((root, body))
             size = 0
         if para.get("empty"):
             ET.SubElement(body, "p").text = "\u00a0"
             continue
+        if props.get("ls") and not level:
+            item = list_item(props, para["runs"])
+            size += len(markup.text_of(item))
+            continue
+        lists.clear()
         el = ET.SubElement(body, f"h{level}" if level else "p")
         style = []
         if props.get("align"):
@@ -728,6 +773,26 @@ def to_rtf(book: Book) -> str:
     for n in range(1, 7):
         out.append(rf"{{\s{n}\sbasedon0\snext0\outlinelevel{n - 1}\keepn\sb240\sa120\b\fs{sizes[n]} heading {n};}}")
     out.append(r"{\s7\sbasedon0\li720\ri720\i Quote;}{\s8\sbasedon0\f2\fs20 Code;}}")
+    # One list definition per list in the book (RTF 1.9.1 \listtable), bullet or decimal; Word and
+    # LibreOffice then show the items as a list, and bookport reads its own output back as a list.
+    list_ids: dict[int, int] = {}
+    list_kinds: dict[int, str] = {}
+    for bl in blocks:
+        if bl.kind == "li" and bl.list_key and bl.list_key not in list_ids:
+            ls = len(list_ids) + 1
+            list_ids[bl.list_key] = ls
+            list_kinds[ls] = "ol" if bl.list_type not in ("", "disc", "circle", "square", "none") else "ul"
+    if list_ids:
+        table = []
+        overrides = []
+        for ls in sorted(list_kinds):
+            nfc, level_text = ("23", r"\'01\u8226?;") if list_kinds[ls] == "ul" else ("0", r"\'02\'01.;")
+            table.append(rf"{{\list\listtemplateid{ls}\listhybrid{{\listlevel\levelnfc{nfc}\levelnfcn{nfc}"
+                         rf"\leveljc0\levelfollow0\levelstartat1{{\leveltext{level_text}}}{{\levelnumbers;}}"
+                         rf"\fi-360\li720}}\listid{ls}}}")
+            overrides.append(rf"{{\listoverride\listid{ls}\listoverridecount0\ls{ls}}}")
+        out.append(r"{\listtable" + "".join(table) + "}")
+        out.append(r"{\listoverridetable" + "".join(overrides) + "}")
     info = [rf"{{\title {_esc(md.title)}}}"]
     if md.authors:
         info.append(rf"{{\author {_esc('; '.join(md.authors))}}}")
@@ -824,6 +889,9 @@ def to_rtf(book: Book) -> str:
             props += rf"\li{left}\fi-360"
         elif left > 0 and not bl.quote:
             props += rf"\li{left}"
+        ls = list_ids.get(bl.list_key) if bl.kind == "li" else None
+        if ls:
+            props += rf"\ls{ls}\ilvl{max(0, bl.depth - 1)}"
         if bl.kind == "p" and bl.indent > 0 and not bl.marker:
             props += rf"\fi{int(bl.indent * 240)}"
         if bl.kind == "hr":
@@ -832,7 +900,10 @@ def to_rtf(book: Book) -> str:
         if bl.kind == "image":
             content = _pict(b, bl.image, bl.alt)
         else:
-            content = (_esc(bl.marker) + r"\tab " if bl.marker else "") + runs_rtf(bl.runs)
+            if bl.marker and ls:
+                content = rf"{{\listtext {_esc(bl.marker)}\tab}}" + runs_rtf(bl.runs)
+            else:
+                content = (_esc(bl.marker) + r"\tab " if bl.marker else "") + runs_rtf(bl.runs)
         out.append(props + " " + anchors + content + r"\par")
         first = False
     out.append("}")
