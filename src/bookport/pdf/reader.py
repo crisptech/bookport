@@ -7,6 +7,7 @@ words hyphenated across lines are joined.
 from __future__ import annotations
 
 import bisect
+import io
 import itertools
 import re
 import statistics
@@ -1006,7 +1007,9 @@ def extract_image(doc: Document, key) -> tuple[bytes, str] | None:
         return (data, "image/jpeg") if data[:2] == b"\xff\xd8" else None
     if filters and filters[-1] in ("CCITTFaxDecode", "CCF"):
         return _ccitt(doc, xo, w, h)
-    if filters and filters[-1] in ("JPXDecode", "JBIG2Decode"):
+    if filters and filters[-1] in ("JPXDecode", "JPX"):
+        return _jpx(doc, xo)
+    if filters and filters[-1] == "JBIG2Decode":
         return None
     data = doc.decode(xo)
     bpc = r(d.get("BitsPerComponent", 8)) or 8
@@ -1119,6 +1122,36 @@ def _ccitt(doc: Document, xo: Stream, w: int, h: int) -> tuple[bytes, str] | Non
         ones = bytes.maketrans(b"01", bytes((ones[ord("1")], ones[ord("0")])))  # [1 0]: the other way round
     pixels = b"".join(format(row, f"0{w}b")[::-1].encode("ascii").translate(ones) for row in rows)
     return encode_png(Raster(w, h, "L", pixels)), "image/png"
+
+
+def _jpx(doc: Document, xo: Stream) -> tuple[bytes, str] | None:
+    """A JPEG 2000 picture (JPXDecode) as a PNG, decoded with Pillow when it is installed.
+
+    None without Pillow, and for a codestream that won't decode: one damaged picture never costs the page.
+    """
+    from .. import images
+    try:
+        from PIL import features
+    except ImportError:
+        return None  # no Pillow
+    if images._PIL is None or not features.check("jpg_2000"):
+        return None  # a Pillow built without OpenJPEG (the PyPI wheels have it)
+    from ..images import Raster, encode_png
+    try:
+        with images._PIL.open(io.BytesIO(doc.decode(xo))) as picture:
+            picture.load()
+            if picture.mode in ("P", "PA", "CMYK"):
+                picture = picture.convert("RGBA" if picture.mode in ("P", "PA") else "RGB")
+            mode = picture.mode
+            width, height = picture.size
+            pixels = picture.tobytes()
+    except (OSError, ValueError, SyntaxError, IndexError, KeyError, MemoryError, RecursionError):
+        return None  # a damaged codestream, or one Pillow's plugin can't open
+    if mode not in ("L", "LA", "RGB", "RGBA"):
+        return None
+    if width < 8 or height < 8 or width * height > limits.MAX_PIXELS:
+        return None
+    return encode_png(Raster(width, height, mode, pixels)), "image/png"
 
 
 def _cmyk(px) -> bytes:
