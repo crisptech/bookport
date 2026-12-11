@@ -26,6 +26,32 @@ from .parser import _CONTENT, Document, Ref, Stream, _literal, _name, content_to
 
 # --- fonts ---------------------------------------------------------------------------------------
 
+_STANDARD_WIDTHS: dict[str, dict[str, float]] = {}
+
+
+def _standard_widths(name: str) -> dict[str, float]:
+    """A standard font's advance width per character, in thousandths of an em.
+
+    The metrics are Adobe's AFM files, the same ones the PostScript side draws
+    with; they are keyed by glyph name, so each name is turned back into the
+    character it draws. A name no standard font has gives an empty table and
+    the font keeps its default width.
+    """
+    if not name:
+        return {}
+    from ..ps.fonts import afm, standard_for
+
+    core, _exact = standard_for(name)
+    got = _STANDARD_WIDTHS.get(core)
+    if got is None:
+        got = {}
+        for glyph, width in afm(core).widths.items():
+            char = glyph_to_unicode(glyph)
+            if char is not None and len(char) == 1:
+                got.setdefault(char, width)
+        _STANDARD_WIDTHS[core] = got
+    return got
+
 class _Spans:
     """Values for runs of whole numbers kept as (first, last, value) and looked up when asked: a range in a
     font's tables can cover 65,536 codes, and a file can hold thousands of them (a few KB that would expand
@@ -181,6 +207,10 @@ class Font:
             ws = r(fdict.get("Widths")) or []
             self.widths = {first + i: (r(w) or 0) for i, w in enumerate(ws)}
             self.dw = (r(desc.get("MissingWidth", 0)) if isinstance(desc, dict) else 0) or (600 if "courier" in low else 500)
+            # A standard font (Helvetica, Times, Courier and their bold and
+            # italic cuts) may leave out /Widths, as the format allows: Adobe's
+            # published metrics still say how wide each character is.
+            self.standard_widths = {} if ws else _standard_widths(self.name)
         flags = r(desc.get("Flags", 0)) if isinstance(desc, dict) else 0
         flags = flags if isinstance(flags, int) else 0
         weight = r(desc.get("FontWeight", 400)) if isinstance(desc, dict) else 400
@@ -295,7 +325,11 @@ class Font:
                 text = self.tounicode.get(bytes([b]))
             if text is None:
                 text = self.encoding.get(b, chr(b) if 32 <= b < 127 else "")
-            w = self.widths.get(b, self.dw)
+            w = self.widths.get(b)
+            if w is None and len(text or "") == 1:
+                w = self.standard_widths.get(text)
+            if w is None:
+                w = self.dw
             if self.subtype == "Type3":
                 w = w * self.type3_scale * 1000
             out.append((b, text, w))
