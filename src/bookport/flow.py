@@ -60,6 +60,7 @@ class Block:
     runs: list[Run] = field(default_factory=list)
     level: int = 0  # heading level 1-6
     align: str = ""  # left, right, center, justify
+    direction: str = ""  # "rtl" for a right-to-left paragraph; "" or "ltr" otherwise
     indent: float = 0.0  # first-line indent, em
     margin_left: float = 0.0  # em
     margin_right: float = 0.0
@@ -250,6 +251,7 @@ class _Walker:
 
     def _new_block(self, ctx) -> Block:
         b = Block(kind=ctx.get("kind", "p"), level=ctx.get("level", 0), align=ctx.get("align", ""),
+                  direction=ctx.get("direction", ""),
                   indent=ctx.get("indent", 0.0), margin_left=ctx.get("margin_left", 0.0),
                   margin_right=ctx.get("margin_right", 0.0),
                   margin_top=ctx.get("margin_top", 0.0) if ctx.get("first", True) else 0.0,
@@ -403,6 +405,10 @@ class _Walker:
             sub["quote"] = True
         align = style.get("text-align", "")
         sub["align"] = {"start": "left", "end": "right", "-webkit-center": "center"}.get(align, align)
+        # A paragraph's direction: its own dir attribute or CSS direction, else
+        # its parent's. Only "rtl" changes anything; left-to-right is the default.
+        direction = (el.get("dir") or style.get("direction", "")).strip().lower()
+        sub["direction"] = direction if direction in ("rtl", "ltr") else ctx.get("direction", "")
         sub["indent"] = cssmod.length(style.get("text-indent"), size, percent_of=size * 30) / size if style.get("text-indent") else 0.0
         ml = cssmod.length(style.get("margin-left"), size, percent_of=size * 30) + cssmod.length(style.get("padding-left"), size, percent_of=size * 30)
         mr = cssmod.length(style.get("margin-right"), size, percent_of=size * 30)
