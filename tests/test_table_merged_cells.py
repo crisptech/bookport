@@ -114,3 +114,30 @@ def test_rtf_merge_words_that_do_not_fit_the_row_are_ignored():
     src = (rb"{\rtf1\ansi \trowd\clmgf\cellx1000\clmrg\cellx2000\pard\intbl A\cell B\cell C\cell\row\pard x\par}")
 
     assert _table(rtf.from_bytes(src)) == [[("A", 1, 1), ("B", 1, 1), ("C", 1, 1)]]
+
+
+def _cells_html(src: bytes) -> list[str]:
+    html = "".join(doc.data.decode("utf-8") for _item, doc in rtf.from_bytes(src).documents())
+    return re.findall(r"<td\b[^>]*>.*?</td>", html, re.DOTALL)
+
+
+def test_text_in_the_rest_of_a_cell_merged_across_is_kept():
+    # writers leave \\clmrg cells empty, but one that holds text must not lose it: LibreOffice shows "A B"
+    src = (rb"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\trowd\clmgf\cellx2000\clmrg\cellx4000"
+           rb"\pard\intbl A\cell B\cell\row\pard x\par}")
+
+    assert _cells_html(src) == ['<td colspan="2">A<br/>B</td>']
+
+
+def test_text_in_the_rest_of_a_cell_merged_down_is_kept():
+    src = (rb"{\rtf1\ansi \trowd\clvmgf\cellx1000\cellx2000\pard\intbl A\cell X\cell\row"
+           rb"\trowd\clvmrg\cellx1000\cellx2000\pard\intbl B\cell Y\cell\row\pard x\par}")
+
+    assert _cells_html(src) == ['<td rowspan="2">A<br/>B</td>', "<td>X</td>", "<td>Y</td>"]
+
+
+def test_an_empty_rest_of_a_merged_cell_adds_nothing():
+    src = (rb"{\rtf1\ansi \trowd\clmgf\cellx2000\clmrg\cellx4000\cellx6000"
+           rb"\pard\intbl A\cell\pard\intbl\cell C\cell\row\pard x\par}")
+
+    assert _cells_html(src) == ['<td colspan="2">A</td>', "<td>C</td>"]

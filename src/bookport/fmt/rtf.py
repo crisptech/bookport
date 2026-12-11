@@ -588,6 +588,16 @@ def _emit(book: Book, p: _Parser) -> None:
                 br = ET.SubElement(target, "br")
                 br.tail = part
 
+    def cell_into(td, cell, merged=False):
+        """A cell's paragraphs into td, a line break between them. ``merged``: the cell is the rest
+        of a merged one. Writers leave those empty, but text one does hold is kept, on a new line."""
+        for k, cp in enumerate(cell):
+            if merged and not any(text.strip() or (style and isinstance(style[0], str)) for text, style in cp["runs"]):
+                continue  # nothing in it: no text, picture, bookmark or note
+            if k or merged:
+                ET.SubElement(td, "br")
+            fill(td, cp["runs"])
+
     for para in p.paras:
         if "table" in para:
             table = ET.SubElement(body, "table")
@@ -602,20 +612,19 @@ def _emit(book: Book, p: _Parser) -> None:
                         if "clvmrg" not in merge:
                             td.set("colspan", str(int(td.get("colspan", "1")) + 1))
                             above.pop(col, None)
+                        cell_into(td, cell, merged=True)
                         continue
                     if "clvmrg" in merge and col in above:  # the rest of a cell merged down
                         td = above[col]
                         td.set("rowspan", str(int(td.get("rowspan", "1")) + 1))
+                        cell_into(td, cell, merged=True)
                         continue
                     td = ET.SubElement(tr, "td")
                     if "clvmgf" in merge:
                         above[col] = td
                     else:
                         above.pop(col, None)
-                    for k, cp in enumerate(cell):
-                        if k:
-                            ET.SubElement(td, "br")
-                        fill(td, cp["runs"])
+                    cell_into(td, cell)
             continue
         props = para["props"]
         level = heading_level(props)
