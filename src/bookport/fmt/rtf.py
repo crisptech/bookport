@@ -99,6 +99,9 @@ class _Parser:
         self.images: list[tuple[bytes, str]] = []
         self.notes: list[list[dict]] = []
         self.table_rows: list = []
+        self.row_merges: list = []  # per finished row: (merge words, right edge) for each cell it defines
+        self.cell_defs: list = []  # the cells defined since \trowd, as (merge words, right edge)
+        self.cell_def: set = set()
         self.cur_row: list = []
         self.cur_cell: list = []
         self.link_stack: list = []
@@ -398,6 +401,13 @@ class _Parser:
                 self._end_para(cell=True)
             elif w == "row" or w == "nestrow":
                 self._end_row()
+            elif w == "trowd":
+                self.cell_defs, self.cell_def = [], set()
+            elif w in _MERGE_WORDS:
+                self.cell_def.add(w)
+            elif w == "cellx":
+                self.cell_defs.append((self.cell_def, n))
+                self.cell_def = set()
             elif w == "intbl":
                 self.pprops["intbl"] = True
             elif w == "pard":
@@ -471,13 +481,41 @@ class _Parser:
             self.cur_cell = []
         if self.cur_row:
             self.table_rows.append(self.cur_row)
+            self.row_merges.append(list(self.cell_defs))
             self.cur_row = []
         if force and self.table_rows:
             self._flush_table()
 
     def _flush_table(self):
-        self.paras.append({"table": self.table_rows, "props": {}})
-        self.table_rows = []
+        self.paras.append({"table": self.table_rows, "merges": self.row_merges, "props": {}})
+        self.table_rows, self.row_merges = [], []
+
+
+_MERGE_WORDS = {"clmgf", "clmrg", "clvmgf", "clvmrg"}
+
+
+def _table_grid(rows) -> list[list[tuple]]:
+    """Each row as one (cell, merge words) per grid column, the way RTF wants a table: a merged cell
+    is its first cell marked \\clmgf (across) or \\clvmgf (down), then empty cells marked \\clmrg
+    or \\clvmrg, which have None for the cell."""
+    grid: list[list[tuple]] = [[] for _ in rows]
+    covered: dict[tuple[int, int], str] = {}  # (row, column) under a cell merged down -> its merge words
+
+    def fill_covered(r: int) -> None:
+        while (r, len(grid[r])) in covered:
+            grid[r].append((None, covered[r, len(grid[r])]))
+
+    for r, row in enumerate(rows):
+        for cell in row:
+            fill_covered(r)
+            down = min(max(1, cell.rowspan), len(rows) - r)
+            for k in range(max(1, cell.colspan)):
+                across = "" if cell.colspan <= 1 else r"\clmgf" if k == 0 else r"\clmrg"
+                for below in range(1, down):
+                    covered[r + below, len(grid[r])] = across + r"\clvmrg"
+                grid[r].append((cell if k == 0 else None, across + (r"\clvmgf" if down > 1 else "")))
+        fill_covered(r)
+    return grid
 
 
 _LCID = {1033: "en", 2057: "en-GB", 1031: "de", 1036: "fr", 1034: "es", 3082: "es", 1040: "it", 1043: "nl", 1046: "pt-BR",
@@ -550,17 +588,43 @@ def _emit(book: Book, p: _Parser) -> None:
                 br = ET.SubElement(target, "br")
                 br.tail = part
 
+    def cell_into(td, cell, merged=False):
+        """A cell's paragraphs into td, a line break between them. ``merged``: the cell is the rest
+        of a merged one. Writers leave those empty, but text one does hold is kept, on a new line."""
+        for k, cp in enumerate(cell):
+            if merged and not any(text.strip() or (style and isinstance(style[0], str)) for text, style in cp["runs"]):
+                continue  # nothing in it: no text, picture, bookmark or note
+            if k or merged:
+                ET.SubElement(td, "br")
+            fill(td, cp["runs"])
+
     for para in p.paras:
         if "table" in para:
             table = ET.SubElement(body, "table")
-            for row in para["table"]:
+            above: dict[int, ET.Element] = {}  # right edge -> the cell that a \clvmrg below it extends
+            for row, merges in zip(para["table"], para["merges"]):
                 tr = ET.SubElement(table, "tr")
-                for cell in row:
+                if len(merges) != len(row):  # the row's cells don't match its definition: no merges
+                    merges = [(set(), k) for k in range(len(row))]
+                td = None
+                for cell, (merge, col) in zip(row, merges):
+                    if "clmrg" in merge and td is not None:  # the rest of a cell merged across
+                        if "clvmrg" not in merge:
+                            td.set("colspan", str(int(td.get("colspan", "1")) + 1))
+                            above.pop(col, None)
+                        cell_into(td, cell, merged=True)
+                        continue
+                    if "clvmrg" in merge and col in above:  # the rest of a cell merged down
+                        td = above[col]
+                        td.set("rowspan", str(int(td.get("rowspan", "1")) + 1))
+                        cell_into(td, cell, merged=True)
+                        continue
                     td = ET.SubElement(tr, "td")
-                    for k, cp in enumerate(cell):
-                        if k:
-                            ET.SubElement(td, "br")
-                        fill(td, cp["runs"])
+                    if "clvmgf" in merge:
+                        above[col] = td
+                    else:
+                        above.pop(col, None)
+                    cell_into(td, cell)
             continue
         props = para["props"]
         level = heading_level(props)
@@ -724,18 +788,17 @@ def to_rtf(book: Book) -> str:
     for bl in blocks:
         anchors = "".join(rf"{{\*\bkmkstart {bm(a)}}}{{\*\bkmkend {bm(a)}}}" for a in bl.anchors if a in targets)
         if bl.kind == "table":
-            cols = max(sum(c.colspan for c in row) for row in bl.rows)
-            width = 9360 // max(1, cols)
-            for row in bl.rows:
-                edges = []
-                x = 0
-                for c in row:
-                    x += width * c.colspan
-                    edges.append(rf"\clbrdrt\brdrs\clbrdrl\brdrs\clbrdrb\brdrs\clbrdrr\brdrs\cellx{x}")
-                bold_on, bold_off = "{" + "\\b ", "}"
-                cells = "".join("\\pard\\intbl " + (bold_on if c.header else "") + runs_rtf(c.runs)
-                                + (bold_off if c.header else "") + "\\cell " for c in row)
-                out.append(r"\trowd\trgaph108" + "".join(edges) + anchors + cells + r"\row")
+            grid = _table_grid(bl.rows)
+            width = 9360 // max((len(line) for line in grid), default=1)
+            bold_on, bold_off = "{" + "\\b ", "}"
+            for line in grid:
+                edges = "".join(
+                    merge + rf"\clbrdrt\brdrs\clbrdrl\brdrs\clbrdrb\brdrs\clbrdrr\brdrs\cellx{width * (x + 1)}"
+                    for x, (_c, merge) in enumerate(line))
+                cells = "".join("\\pard\\intbl " + ((bold_on if c.header else "") + runs_rtf(c.runs)
+                                                    + (bold_off if c.header else "") if c is not None else "") + "\\cell "
+                                for c, _merge in line)
+                out.append(r"\trowd\trgaph108" + edges + anchors + cells + r"\row")
                 anchors = ""
             out.append(r"\pard\par")
             continue

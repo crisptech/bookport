@@ -584,6 +584,11 @@ def _author_xml(name: str) -> str:
         f"<last-name>{esc(last)}</last-name>"
 
 
+def _spans(cell) -> str:
+    """The colspan and rowspan attributes of a merged table cell."""
+    return "".join(f' {name}="{n}"' for name, n in (("colspan", cell.colspan), ("rowspan", cell.rowspan)) if n > 1)
+
+
 def _sections(blocks, w: _Writer, book: Book) -> str:
     """Blocks to nested <section>s: a heading opens a section at its level."""
     out: list[str] = []
@@ -651,8 +656,8 @@ def _sections(blocks, w: _Writer, book: Book) -> str:
             out.append(f"<table{id_attr}>")
             for row in b.rows:
                 out.append("<tr>" + "".join(
-                    f"<{'th' if c.header else 'td'}>{_inline(c.runs, w, book)}</{'th' if c.header else 'td'}>" for c in row)
-                    + "</tr>")
+                    f"<{'th' if c.header else 'td'}{_spans(c)}>{_inline(c.runs, w, book)}</{'th' if c.header else 'td'}>"
+                    for c in row) + "</tr>")
             out.append("</table>\n")
             continue
         if b.kind == "h":
