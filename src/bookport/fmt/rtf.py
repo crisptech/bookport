@@ -443,7 +443,7 @@ class _Parser:
             elif w == "fs" and n is not None:
                 state.size = n
             elif w in ("ql", "qr", "qc", "qj", "qd"):
-                self.pprops["align"] = {"ql": "", "qr": "right", "qc": "center", "qj": "justify", "qd": "justify"}[w]
+                self.pprops["align"] = {"ql": "left", "qr": "right", "qc": "center", "qj": "justify", "qd": "justify"}[w]
             elif w == "rtlpar":
                 self.pprops["direction"] = "rtl"
             elif w == "ltrpar":
@@ -649,7 +649,9 @@ def _emit(book: Book, p: _Parser) -> None:
         if props.get("direction") == "rtl":
             el.set("dir", "rtl")
         style = []
-        if props.get("align"):
+        align = props.get("align", "")
+        default_align = "right" if props.get("direction") == "rtl" else "left"
+        if align and align != default_align:
             style.append(f"text-align: {props['align']}")
         if props.get("li", 0) > 0:
             style.append(f"margin-left: {props['li'] / 20:g}pt")
@@ -829,6 +831,8 @@ def to_rtf(book: Book) -> str:
         if bl.page_break and not first:
             props += r"\pagebb"
         align = {"center": r"\qc", "right": r"\qr", "justify": r"\qj"}.get(bl.align, "")
+        if bl.direction == "rtl":
+            align = r"\ql" if bl.align == "left" else align or r"\qr"
         if bl.kind == "image":
             align = r"\qc"
         props += align
