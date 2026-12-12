@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .. import markup
 from ..book import Book, Metadata
+from ..errors import BookportError
 
 CHAPTER = re.compile(
     r"^\s*(chapter|chap\.|book|part|section|letter|volume|vol\.|act|scene|canto|stave|prologue|epilogue|preface|"
@@ -31,9 +33,58 @@ def looks_like_markdown(text: str) -> bool:
     return score >= max(6, len(lines) // 300)
 
 
+# Byte-order marks, longest first: FF FE 00 00 is UTF-32, and checked as UTF-16 it would be misread.
+_BOMS = (
+    (b"\xff\xfe\x00\x00", "utf-32"),
+    (b"\x00\x00\xfe\xff", "utf-32"),
+    (b"\xef\xbb\xbf", "utf-8-sig"),
+    (b"\xff\xfe", "utf-16"),
+    (b"\xfe\xff", "utf-16"),
+)
+
+
+def _single_byte(encoding: str) -> bool:
+    """Whether nearly every byte is a character of its own in ``encoding``: cp1251, latin-1 and the other code
+    pages (a few leave a byte or two undefined), not UTF-8 or a Far East encoding, where bytes from 0x80 up only
+    mean something together."""
+    alone = 0
+    for byte in range(128, 256):
+        try:
+            alone += len(bytes([byte]).decode(encoding)) == 1
+        except UnicodeDecodeError:
+            pass
+        except (LookupError, TypeError):
+            return False
+    return alone >= 120
+
+
+def _bom_codec(data: bytes, encoding: str) -> str | None:
+    """The codec a byte-order mark at the start names, when it wins over the ``encoding`` the caller named.
+
+    A UTF-8 mark always does: EF BB BF reads as "п»ї" or "ï»¿" in a code page, which no text starts with. A
+    UTF-16 or UTF-32 mark does unless the named encoding is a single-byte code page, where FF FE is ordinary
+    text: "яю" in cp1251, "ÿþ" in latin-1."""
+    for bom, codec in _BOMS:
+        if data.startswith(bom):
+            return codec if codec == "utf-8-sig" or not _single_byte(encoding) else None
+    return None
+
+
 def read(path, encoding: str | None = None, formatting: str = "auto") -> Book:
+    """``encoding`` names the file's character encoding when nothing inside the file says: a UTF-8 byte-order mark
+    still wins, so a UTF-8 file with one isn't read as cp1251 because the caller guessed wrong, and so does a
+    UTF-16 or UTF-32 one unless the named encoding is a single-byte code page (see ``_bom_codec``)."""
+    if encoding is not None:
+        try:
+            codecs.lookup(encoding)
+        except LookupError:
+            # the option is wrong, not the file: say so before the registry calls the file damaged
+            raise BookportError(f"Unknown text encoding: {encoding!r} (use a Python codec name such as cp1251)") from None
     data = Path(path).read_bytes()
-    text = markup.decode(data, encoding or "utf-8") if encoding is None else data.decode(encoding, "replace")
+    if encoding is None:
+        text = markup.decode(data, "utf-8")
+    else:
+        text = data.decode(_bom_codec(data, encoding) or encoding, "replace")
     title = Path(path).stem.replace("_", " ")
     return book_from_text(text, title, formatting)
 
