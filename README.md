@@ -34,7 +34,7 @@ bookport --info novel.azw3
 bookport --formats
 ```
 
-`--to` picks the output format when the file name's extension doesn't, and `--epub-version 2` writes EPUB 2 instead of EPUB 3. `--page-size` takes phone, ereader, a5, a4 or letter and `--text-size` small, normal or large; anything else is refused before the book is read. `--encoding cp1251` (or `utf-16-le`, any Python codec name) names a TXT file's character encoding when nothing inside the file says, and is refused for a format whose reader has no such option. `--info` prints the book's metadata and contents as JSON (as UTF-8 when it goes to a pipe or a file); given an output file too, it converts as well.
+`--to` picks the output format when the file name's extension doesn't, and `--epub-version 2` writes EPUB 2 instead of EPUB 3. `--page-size` takes phone, ereader, a5, a4 or letter and `--text-size` small, normal or large; anything else is refused before the book is read. `--source-encoding cp1251` (or `utf-16-le`, any Python codec name) names a TXT source's character encoding when nothing inside the file says (a byte-order mark still wins), and is refused for a format whose reader has no such option. `--info` prints the book's metadata and contents as JSON (as UTF-8 when it goes to a pipe or a file); given an output file too, it converts as well.
 
 ## Why bookport?
 
@@ -189,7 +189,7 @@ Book.metadata, Book.cover, Book.spine, Book.resources, Book.toc, Book.landmarks,
 Book.text(), Book.word_count(), Book.copy(), Book.lost  # what a reader left out
 ```
 
-Options: `page_size`, `text_size` (PDF); `pictures=True` (LaTeX, reStructuredText, Org, AsciiDoc, MediaWiki, Typst, DocBook, man and Textile: write the pictures beside the file, in `images/`; a different file already there is never overwritten, the picture takes a name of its own); `version=2` (EPUB 2), `cover_page=False` (EPUB, no cover page); `compress=False` (Kindle, uncompressed text), `fonts=False` (Kindle, no embedded fonts); `format="doc"` or `"ztxt"` (PDB, default eReader); `newline`, `wrap`, `toc` (TXT); `encoding` (TXT and TCR, default UTF-8 with a byte-order mark). Other formats take no options.
+Options: `page_size`, `text_size` (PDF); `pictures=True` (LaTeX, reStructuredText, Org, AsciiDoc, MediaWiki, Typst, DocBook, man and Textile: write the pictures beside the file, in `images/`; a different file already there is never overwritten, the picture takes a name of its own); `version=2` (EPUB 2), `cover_page=False` (EPUB, no cover page); `compress=False` (Kindle, uncompressed text), `fonts=False` (Kindle, no embedded fonts); `format="doc"` or `"ztxt"` (PDB, default eReader); `newline`, `wrap`, `toc` (TXT); `encoding` (TXT and TCR, default UTF-8 with a byte-order mark: what the file is written in). `convert(..., source_encoding="cp1251")` names what a TXT source is read in, when nothing in the file says. Other formats take no options.
 
 `rewrite.edit` makes new PDFs from PDFs without drawing anything again (text stays text): `pages` is the pages
 wanted, as `(index, quarter turns clockwise)` counted across all the PDFs given (they're joined, in order);

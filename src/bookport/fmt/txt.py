@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .. import markup
 from ..book import Book, Metadata
+from ..errors import BookportError
 
 CHAPTER = re.compile(
     r"^\s*(chapter|chap\.|book|part|section|letter|volume|vol\.|act|scene|canto|stave|prologue|epilogue|preface|"
@@ -31,9 +33,23 @@ def looks_like_markdown(text: str) -> bool:
     return score >= max(6, len(lines) // 300)
 
 
+_BOMS = (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")
+
+
 def read(path, encoding: str | None = None, formatting: str = "auto") -> Book:
+    """``encoding`` names the file's character encoding when nothing inside the file says: a byte-order mark
+    still wins, so a UTF-8 file with one isn't read as cp1251 because the caller guessed wrong."""
+    if encoding is not None:
+        try:
+            codecs.lookup(encoding)
+        except LookupError:
+            # the option is wrong, not the file: say so before the registry calls the file damaged
+            raise BookportError(f"Unknown text encoding: {encoding!r} (use a Python codec name such as cp1251)") from None
     data = Path(path).read_bytes()
-    text = markup.decode(data, encoding or "utf-8") if encoding is None else data.decode(encoding, "replace")
+    if encoding is None or data.startswith(_BOMS):
+        text = markup.decode(data, "utf-8")
+    else:
+        text = data.decode(encoding, "replace")
     title = Path(path).stem.replace("_", " ")
     return book_from_text(text, title, formatting)
 

@@ -431,8 +431,9 @@ def _takes_fmt(module) -> bool:
 def convert(src, dst, fmt: str | None = None, **options) -> Path:
     """Read ``src`` and write it to ``dst`` (format from ``fmt`` or ``dst``'s extension).
 
-    Options that the source format's reader takes (``encoding`` for a TXT file, say) go to the reader;
-    the rest go to the writer, which refuses the ones it does not know.
+    ``source_encoding`` names the character encoding of a source whose reader takes one (a TXT file in
+    cp1251, say). Every other option goes to the writer, which refuses the ones it does not know:
+    ``encoding`` is still what a TXT or TCR file is written in.
 
     PostScript or EPS to PDF, with no options, goes straight through ``bookport.ps.to_pdf``: every page as it was
     drawn, not reflowed as a book."""
@@ -440,8 +441,16 @@ def convert(src, dst, fmt: str | None = None, **options) -> Path:
     if target == "pdf" and not options and Path(src).is_file() and detect(src) in ("ps", "eps"):
         from . import ps
         return Path(ps.to_pdf(src, dst))
-    source_fmt = "cbz" if Path(src).is_dir() else detect(src)
-    reader_options = read_options(source_fmt)
-    to_reader = {k: options.pop(k) for k in list(options) if k in reader_options}
-    book = read(src, **to_reader)
+    book = read(src, **source_options(src, options.pop("source_encoding", None)))
     return write_book(book, dst, fmt, **options)
+
+
+def source_options(src, source_encoding: str | None) -> dict:
+    """The reader's options for ``convert(source_encoding=...)`` and the command line's ``--source-encoding``:
+    the reader's ``encoding``, refused by its own name for a format whose reader takes none."""
+    if source_encoding is None:
+        return {}
+    source_fmt = "cbz" if Path(src).is_dir() else detect(src)
+    if "encoding" not in read_options(source_fmt):
+        raise BookportError(f"source_encoding is for text files (TXT); a {str(source_fmt).upper()} file says its own")
+    return {"encoding": source_encoding}

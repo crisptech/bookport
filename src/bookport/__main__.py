@@ -8,6 +8,7 @@ import sys
 
 from . import __version__, formats, read
 from .errors import BookportError
+from .registry import source_options
 
 
 def _say(text: str) -> None:
@@ -31,7 +32,8 @@ def main(argv=None) -> int:
                     help="PDF: phone, ereader (6 inch), a5, a4 or letter (default a5)")
     ap.add_argument("--text-size", choices=("small", "normal", "large"), help="PDF: small, normal or large (default normal)")
     ap.add_argument("--epub-version", type=int, choices=(2, 3), help="EPUB: 2 or 3 (default 3)")
-    ap.add_argument("--encoding", help="TXT: the file's character encoding when nothing in it says (for example cp1251 or utf-16-le)")
+    ap.add_argument("--source-encoding", metavar="CODEC",
+                    help="TXT source: its character encoding when nothing in the file says (for example cp1251 or utf-16-le)")
     ap.add_argument("--info", action="store_true",
                     help="print the book's metadata and contents as JSON (as UTF-8 when piped); with OUTPUT, convert too")
     ap.add_argument("--formats", action="store_true", help="list the formats bookport reads and writes")
@@ -54,7 +56,7 @@ def main(argv=None) -> int:
                 from . import ps
                 _say(str(ps.to_pdf(a.source, a.output)))  # every page as drawn, as bookport.convert does
                 return 0
-        book = read(a.source, **({"encoding": a.encoding} if a.encoding else {}))
+        book = read(a.source, **source_options(a.source, a.source_encoding))
         if a.info or not a.output:
             md = book.metadata
             _say(json.dumps({

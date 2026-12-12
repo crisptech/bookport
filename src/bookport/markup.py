@@ -81,7 +81,9 @@ def bomless_utf16(data: bytes) -> str | None:
         return None
     at_even = data[0::2].count(0) / pairs
     at_odd = data[1::2].count(0) / pairs
-    if max(at_even, at_odd) < 0.05 or min(at_even, at_odd) > 0.5:
+    # Real UTF-16 has its NULs almost all on one side. Text padded with NULs (a fixed-width record, a file cut
+    # from a disk image) has them on both, and decoding that as UTF-16 turns the words into CJK.
+    if max(at_even, at_odd) < 0.05 or min(at_even, at_odd) >= 0.01:
         return None
     try:
         text = data.decode("utf-16-le" if at_odd > at_even else "utf-16-be")
