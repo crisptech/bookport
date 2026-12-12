@@ -30,8 +30,38 @@ SPECIAL = {"emdash": "\u2014", "endash": "\u2013", "lquote": "\u2018", "rquote":
            "rdblquote": "\u201d", "bullet": "\u2022", "tab": "\t", "emspace": "\u2003", "enspace": "\u2002",
            "qmspace": "\u2005", "zwj": "\u200d", "zwnj": "\u200c", "ltrmark": "", "rtlmark": "", "chftn": ""}
 
-# A list marker that counts: "1.", "12)", "a.", "iv." — anything else is a bullet
-_ORDERED_MARKER = re.compile(r"^(?:\d{1,3}|[A-Za-z]|[ivxlcdmIVXLCDM]{2,})[.)]$")
+# A list marker that counts: "1.", "1000)", "a.", "ab.", "iv." — anything else is a bullet. Only used for a
+# list with no definition in the \listtable; one that has a definition says what it is itself.
+_ORDERED_MARKER = re.compile(r"^(\d+|[A-Za-z]{1,4})[.)]$")
+# \levelnfc: the number format of a list level (RTF 1.9.1), as the type attribute of an <ol>
+_NFC_TYPE = {1: "I", 2: "i", 3: "A", 4: "a"}
+_NFC_BULLET = (23, 255)  # a bullet, and no number at all
+_TYPE_NFC = {"decimal": 0, "decimal-leading-zero": 0, "upper-roman": 1, "lower-roman": 2, "upper-alpha": 3,
+             "upper-latin": 3, "lower-alpha": 4, "lower-latin": 4}
+_ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _marker_numbering(marker: str) -> tuple[str | None, int] | None:
+    """(type, start) for an ordered marker read as text ("5.", "c)", "iv."), or None for a bullet."""
+    m = _ORDERED_MARKER.match(marker)
+    if not m:
+        return None
+    word = m.group(1)
+    if word.isdigit():
+        return None, int(word)
+    lower = word.lower()
+    kind = "a" if word == lower else "A"
+    if len(word) > 1 and all(ch in _ROMAN for ch in lower):
+        total = 0
+        for ch, after in zip(lower, lower[1:] + " "):
+            total += -_ROMAN[ch] if _ROMAN.get(after, 0) > _ROMAN[ch] else _ROMAN[ch]
+        return ("i" if kind == "a" else "I"), total
+    if not lower.isascii():
+        return None
+    start = 0
+    for ch in lower:
+        start = start * 26 + ord(ch) - 96
+    return kind, start
 
 _TOKEN = re.compile(rb"\\([a-zA-Z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z])|([{}])|([^\\{}\r\n]+)|\r?\n|\r")
 
@@ -108,11 +138,44 @@ class _Parser:
         self.cur_row: list = []
         self.cur_cell: list = []
         self.link_stack: list = []
+        # \listtable: list id -> its levels, each {"nfc": number format, "start": first number};
+        # \listoverridetable: the \ls number a paragraph names -> list id
+        self.list_defs: dict[int, list[dict]] = {}
+        self.list_of: dict[int, int] = {}
+        self._list: dict | None = None
+        # The text of the last {\listtext} group. Word writes it before the paragraph's own \pard, so
+        # it waits here, where \pard can't reach it, for the paragraph it belongs to.
+        self.pending_marker = ""
 
     @staticmethod
     def _new_pprops():
         return {"align": "", "li": 0, "fi": 0, "style": 0, "outline": None, "intbl": False, "pagebreak": False,
-                "ls": 0, "ilvl": 0, "marker": "", "ordered": False}
+                "ls": 0, "ilvl": 0, "marker": ""}
+
+    def _list_word(self, dest: str, w: str, n: int | None) -> None:
+        """A control word inside the list table or the list override table."""
+        cur = self._list
+        if dest == "listtable":
+            if w == "list":
+                self._list = {"levels": []}
+            elif cur is None or "levels" not in cur:
+                return
+            elif w == "listlevel":
+                cur["levels"].append({"nfc": 0, "start": 1})
+            elif w in ("levelnfc", "levelnfcn") and n is not None and cur["levels"]:
+                cur["levels"][-1]["nfc"] = n
+            elif w == "levelstartat" and n is not None and cur["levels"]:
+                cur["levels"][-1]["start"] = n
+            elif w == "listid" and n is not None:
+                self.list_defs[n] = cur["levels"]
+        elif w == "listoverride":
+            self._list = {"id": None}
+        elif cur is None or "id" not in cur:
+            return
+        elif w == "listid" and n is not None:
+            cur["id"] = n
+        elif w == "ls" and n is not None and cur["id"] is not None:
+            self.list_of[n] = cur["id"]
 
     def parse(self):
         stack: list[_State] = []
@@ -244,10 +307,8 @@ class _Parser:
                     if name:
                         self.cur_runs.append(("", ("anchor", name)))
                 elif ending == "listtext":
-                    marker = "".join(dest_text).strip()
+                    self.pending_marker = "".join(dest_text).strip()
                     dest_text = []
-                    self.pprops["marker"] = marker
-                    self.pprops["ordered"] = bool(_ORDERED_MARKER.match(marker))
                 elif ending == "fldinst" and field is not None:
                     mm = re.search(r'HYPERLINK\s+(\\l\s+)?"?([^"\s]+)"?', field["instr"])
                     if mm:
@@ -288,7 +349,8 @@ class _Parser:
             if star:
                 star = False
                 # \* marks a destination to skip unless it's one we read
-                if w not in ("shppict", "bkmkstart", "fldinst", "footnote", "pict", "company", "picprop") and state.dest != "stylesheet":
+                if w not in ("shppict", "bkmkstart", "fldinst", "footnote", "pict", "company", "picprop", "listtable",
+                             "listoverridetable") and state.dest != "stylesheet":
                     state.dest = "skip"
                     if group_dest:
                         group_dest[-1] = "skip"
@@ -321,6 +383,20 @@ class _Parser:
                 continue
             if w == "uc" and n is not None:
                 state.uc = n
+                continue
+            if state.dest == "listtext":
+                # Only the marker's own text counts. Word puts \pard and \plain inside the group, and
+                # they must not reset the paragraph the marker belongs to (its \ls, or the one before it).
+                if w in SPECIAL:
+                    emit(SPECIAL[w])
+                continue
+            if w in ("listtable", "listoverridetable") and state.dest is None:
+                state.dest = w
+                group_dest[-1] = w
+                self._list = None
+                continue
+            if state.dest in ("listtable", "listoverridetable"):
+                self._list_word(state.dest, w, n)
                 continue
             if w in ("ansicpg",) and n:
                 self.codepage = f"cp{n}"
@@ -481,6 +557,16 @@ class _Parser:
         runs = self.cur_runs
         self.cur_runs = []
         props = dict(self.pprops)
+        marker, self.pending_marker = self.pending_marker, ""
+        in_cell = cell or props.get("intbl")
+        if marker and runs and (in_cell or not props.get("ls")):
+            # Not an item of a list this reader builds (a paragraph with no \ls, or one in a table cell):
+            # the marker stays what it was before lists were read, text in front of the paragraph.
+            style = next((st for _, st in runs if st and isinstance(st[0], bool)),
+                         (False, False, False, False, False, False, False, False, None))
+            runs = [(marker + " ", style), *runs]
+        else:
+            props["marker"] = marker
         if cell or props.get("intbl"):
             self.cur_cell.append({"runs": runs, "props": props})
             if cell:
@@ -609,23 +695,60 @@ def _emit(book: Book, p: _Parser) -> None:
                 br.tail = part
 
     # An open list per nesting level, each entry with its <ul>/<ol> and its last <li>, so a deeper
-    # \\ilvl nests inside the item above it and a change of kind (bullet to number) starts a new list.
+    # \\ilvl nests inside the item above it, and another list (\\ls) or kind (bullet to number) at the
+    # same level starts a new one.
     lists: list[dict] = []
+
+    def numbering(props):
+        """("ul" or "ol", the <ol>'s type, its first number) for a list paragraph: from the list's own
+        definition when the file has one, else from the marker written in front of the item."""
+        levels = p.list_defs.get(p.list_of.get(props.get("ls"), -1))
+        level = int(props.get("ilvl") or 0)
+        if levels and 0 <= level < len(levels):
+            nfc = levels[level]["nfc"]
+            if nfc in _NFC_BULLET:
+                return "ul", None, 1
+            return "ol", _NFC_TYPE.get(nfc), levels[level]["start"]
+        found = _marker_numbering(props.get("marker") or "")
+        return ("ul", None, 1) if found is None else ("ol", *found)
 
     def list_item(props, runs):
         level = int(props.get("ilvl") or 0)
-        kind = "ol" if props.get("ordered") else "ul"
+        kind, numbers, start = numbering(props)
         while lists and lists[-1]["level"] > level:
             lists.pop()
-        if lists and lists[-1]["level"] == level and lists[-1]["kind"] != kind:
+        if lists and lists[-1]["level"] == level and (lists[-1]["kind"] != kind or lists[-1]["ls"] != props.get("ls")):
             lists.pop()
         if not lists or lists[-1]["level"] < level:
             parent = lists[-1]["item"] if lists else body
-            lists.append({"level": level, "kind": kind, "list": ET.SubElement(parent, kind), "item": None})
+            attrs = {}
+            if kind == "ol" and numbers:
+                attrs["type"] = numbers
+            if kind == "ol" and start != 1:
+                attrs["start"] = str(start)
+            lists.append({"level": level, "kind": kind, "ls": props.get("ls"), "item": None,
+                          "list": ET.SubElement(parent, kind, attrs)})
         item = ET.SubElement(lists[-1]["list"], "li")
         lists[-1]["item"] = item
         fill(item, runs)
         return item
+
+    def list_goes_on(index):
+        """Whether the list open before paras[index] (a table) has another item after it: then the table
+        sits inside the item above it, and the list isn't cut in two."""
+        if not lists or lists[0]["item"] is None:
+            return False
+        for later in p.paras[index + 1:]:
+            if "table" in later or later.get("empty"):
+                continue
+            props = later["props"]
+            if props.get("ls") and not heading_level(props):
+                return any(entry["ls"] == props.get("ls") for entry in lists)
+            if props.get("li", 0) > 0 and not heading_level(props):
+                continue  # a later paragraph of the same item, indented under it
+            return False
+        return False
+
     def cell_into(td, cell, merged=False):
         """A cell's paragraphs into td, a line break between them. ``merged``: the cell is the rest
         of a merged one. Writers leave those empty, but text one does hold is kept, on a new line."""
@@ -636,10 +759,12 @@ def _emit(book: Book, p: _Parser) -> None:
                 ET.SubElement(td, "br")
             fill(td, cp["runs"])
 
-    for para in p.paras:
+    for index, para in enumerate(p.paras):
         if "table" in para:
-            lists.clear()
-            table = ET.SubElement(body, "table")
+            inside = list_goes_on(index)
+            if not inside:
+                lists.clear()
+            table = ET.SubElement(lists[-1]["item"] if inside else body, "table")
             above: dict[int, ET.Element] = {}  # right edge -> the cell that a \clvmrg below it extends
             for row, merges in zip(para["table"], para["merges"]):
                 tr = ET.SubElement(table, "tr")
@@ -673,11 +798,18 @@ def _emit(book: Book, p: _Parser) -> None:
             docs.append((root, body))
             size = 0
         if para.get("empty"):
+            if lists and list_goes_on(index):
+                continue  # the blank line a writer leaves after a table inside an item
             ET.SubElement(body, "p").text = "\u00a0"
             continue
         if props.get("ls") and not level:
             item = list_item(props, para["runs"])
             size += len(markup.text_of(item))
+            continue
+        if lists and lists[-1]["item"] is not None and props.get("li", 0) > 0 and not level and list_goes_on(index):
+            # A later paragraph of a list item (indented, with no \ls of its own), and the list goes on
+            # after it: it belongs to the item, so the next item keeps its number.
+            fill(ET.SubElement(lists[-1]["item"], "p"), para["runs"])
             continue
         lists.clear()
         el = ET.SubElement(body, f"h{level}" if level else "p")
@@ -773,23 +905,31 @@ def to_rtf(book: Book) -> str:
     for n in range(1, 7):
         out.append(rf"{{\s{n}\sbasedon0\snext0\outlinelevel{n - 1}\keepn\sb240\sa120\b\fs{sizes[n]} heading {n};}}")
     out.append(r"{\s7\sbasedon0\li720\ri720\i Quote;}{\s8\sbasedon0\f2\fs20 Code;}}")
-    # One list definition per list in the book (RTF 1.9.1 \listtable), bullet or decimal; Word and
-    # LibreOffice then show the items as a list, and bookport reads its own output back as a list.
+    # One list definition per list in the book (RTF 1.9.1 \listtable); Word and LibreOffice then show the
+    # items as a list, and bookport reads its own output back as a list. Every list defines all nine
+    # levels, since a nested list is a list of its own whose items sit at its nesting level; each level
+    # has the list's number format and first number.
     list_ids: dict[int, int] = {}
-    list_kinds: dict[int, str] = {}
+    list_defs: dict[int, tuple[int, int]] = {}  # ls -> (\levelnfc, first number)
     for bl in blocks:
-        if bl.kind == "li" and bl.list_key and bl.list_key not in list_ids:
+        if bl.marker and bl.list_key and bl.list_key not in list_ids:
             ls = len(list_ids) + 1
             list_ids[bl.list_key] = ls
-            list_kinds[ls] = "ol" if bl.list_type not in ("", "disc", "circle", "square", "none") else "ul"
+            bullet = bl.list_type in ("", "disc", "circle", "square", "none")
+            list_defs[ls] = (23, 1) if bullet else (_TYPE_NFC.get(bl.list_type, 0), bl.list_start)
     if list_ids:
         table = []
         overrides = []
-        for ls in sorted(list_kinds):
-            nfc, level_text = ("23", r"\'01\u8226?;") if list_kinds[ls] == "ul" else ("0", r"\'02\'01.;")
-            table.append(rf"{{\list\listtemplateid{ls}\listhybrid{{\listlevel\levelnfc{nfc}\levelnfcn{nfc}"
-                         rf"\leveljc0\levelfollow0\levelstartat1{{\leveltext{level_text}}}{{\levelnumbers;}}"
-                         rf"\fi-360\li720}}\listid{ls}}}")
+        for ls, (nfc, start) in sorted(list_defs.items()):
+            levels = []
+            for k in range(9):
+                # \leveltext: its length, then the text, where a byte below 9 stands for that level's
+                # number; \levelnumbers: where in the text those bytes are (1-based).
+                text, numbers = (r"\'01\u8226?;", ";") if nfc == 23 else (rf"\'02\'0{k}.;", r"\'01;")
+                levels.append(rf"{{\listlevel\levelnfc{nfc}\levelnfcn{nfc}\leveljc0\levelfollow0"
+                              rf"\levelstartat{start}{{\leveltext{text}}}{{\levelnumbers{numbers}}}"
+                              rf"\fi-360\li{720 * (k + 1)}}}")
+            table.append(rf"{{\list\listtemplateid{ls}{''.join(levels)}\listid{ls}}}")
             overrides.append(rf"{{\listoverride\listid{ls}\listoverridecount0\ls{ls}}}")
         out.append(r"{\listtable" + "".join(table) + "}")
         out.append(r"{\listoverridetable" + "".join(overrides) + "}")
@@ -889,9 +1029,11 @@ def to_rtf(book: Book) -> str:
             props += rf"\li{left}\fi-360"
         elif left > 0 and not bl.quote:
             props += rf"\li{left}"
-        ls = list_ids.get(bl.list_key) if bl.kind == "li" else None
+        # An item is the paragraph that carries the marker: the first one of an <li>, whether the <li>
+        # holds bare text (kind "li") or paragraphs of its own (kind "p").
+        ls = list_ids.get(bl.list_key) if bl.marker and bl.list_key else None
         if ls:
-            props += rf"\ls{ls}\ilvl{max(0, bl.depth - 1)}"
+            props += rf"\ls{ls}\ilvl{max(0, min(8, bl.depth - 1))}"
         if bl.kind == "p" and bl.indent > 0 and not bl.marker:
             props += rf"\fi{int(bl.indent * 240)}"
         if bl.kind == "hr":
