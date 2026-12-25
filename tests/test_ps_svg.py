@@ -222,9 +222,10 @@ PICTURES = (f"%!PS\n50 400 translate SIZE SIZE scale 64 64 8 [64 0 0 -64 0 64] {
             + ("FF00FF00FF00FF00" * 8 + "00FF00FF00FF00FF" * 8) * 4 + ">} imagemask showpage")
 
 PROGS = {
+    # Keep the curve away from the ink threshold of 128. At 0.5 gray, PDF renders 127 and SVG 128.
     "paths": "%!PS\n0.2 0.4 0.8 setrgbcolor newpath 100 100 moveto 300 500 lineto 500 100 lineto closepath "
              "150 250 moveto 300 450 lineto 450 250 lineto closepath eofill "
-             "0 1 1 0 setcmykcolor 50 600 200 100 rectfill 0.5 setgray 300 600 moveto 350 750 450 550 550 700 curveto "
+             "0 1 1 0 setcmykcolor 50 600 200 100 rectfill 0.4 setgray 300 600 moveto 350 750 450 550 550 700 curveto "
              "550 600 lineto fill showpage",
     "strokes": "%!PS\n1 0 0 setrgbcolor 20 setlinewidth 1 setlinecap 1 setlinejoin 100 100 moveto 300 400 lineto "
                "500 100 lineto stroke gsave 300 600 translate 3 1 scale 0 0 1 setrgbcolor 4 setlinewidth [6 3] 0 setdash "

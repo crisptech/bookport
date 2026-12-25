@@ -144,6 +144,7 @@ class _Converter:
                     "mono": tp is not None and any(m in (tp.get(q("style", "font-name"), "") + tp.get(q("fo", "font-family"), "")).lower()
                                                    for m in ("courier", "mono", "consolas")),
                     "align": pp.get(q("fo", "text-align"), "") if pp is not None else "",
+                    "writing_mode": pp.get(q("style", "writing-mode"), "") if pp is not None else "",
                     "break": pp is not None and pp.get(q("fo", "break-before")) == "page",
                     "outline": s.get(q("style", "default-outline-level")),
                 }
@@ -210,9 +211,16 @@ class _Converter:
                     el2 = ET.SubElement(ET.SubElement(parent, "blockquote"), "p")
                 else:
                     el2 = ET.SubElement(parent, "p")
+                rtl = self.prop(sname, "writing_mode") in ("rl-tb", "rl")
+                if rtl:
+                    el2.set("dir", "rtl")
                 align = self.prop(sname, "align")
-                if align in ("center", "end", "right", "justify"):
-                    el2.set("style", f"text-align: {'right' if align == 'end' else align}")
+                if align == "end":
+                    align = "left" if rtl else "right"
+                elif align == "start" and rtl:
+                    align = "right"
+                if align in ("center", "right", "justify") or (rtl and align == "left"):
+                    el2.set("style", f"text-align: {align}")
                 self.inline(c, el2)
                 prev = parent[-2] if len(parent) > 1 else None
                 if el2.tag == "pre" and prev is not None and prev.tag == "pre" and prev is self.last_pre \
@@ -488,6 +496,7 @@ def _for_office(el: ET.Element) -> ET.Element:
 
 
 _ODT_ALIGN = {"center": "center", "right": "end", "justify": "justify"}
+_ODT_RTL_ALIGN = {"left": "end", "right": "start", "center": "center", "justify": "justify"}
 
 
 class _OdtWriter(TextWriter):
@@ -498,6 +507,20 @@ class _OdtWriter(TextWriter):
         self.note_n = 0
         self.table_n = 0
         self.frame_n = 0
+        self._rtl = False
+
+    def _is_rtl(self, el: ET.Element, styles: dict) -> bool:
+        value, _ = styles.get("direction", ("", False))
+        direction = (el.get("dir") or value).strip().lower()
+        return direction == "rtl" if direction in ("rtl", "ltr") else self._rtl
+
+    def blocks(self, el: ET.Element) -> str:
+        inherited = self._rtl
+        self._rtl = self._is_rtl(el, css.parse_declarations(el.get("style", "")))
+        try:
+            return super().blocks(el)
+        finally:
+            self._rtl = inherited
 
     def join_blocks(self, parts: list[str]) -> str:
         return "".join(p for p in parts if p.strip())
@@ -522,10 +545,16 @@ class _OdtWriter(TextWriter):
     def paragraph_block(self, el: ET.Element, anchor: str | None) -> str:
         styles = css.parse_declarations(el.get("style", ""))
         align, _ = styles.get("text-align", ("", False))
-        odt_align = _ODT_ALIGN.get(align.lower())
-        if not odt_align:
+        rtl = self._is_rtl(el, styles)
+        odt_align = (_ODT_RTL_ALIGN if rtl else _ODT_ALIGN).get(align.lower())
+        if not rtl and not odt_align:
             return super().paragraph_block(el, anchor)
-        return self.paragraph(self.inlines(el).strip(), anchor, style=f"Text_20_body_{odt_align}")
+        style = "Text_20_body"
+        if odt_align:
+            style += f"_{odt_align}"
+        if rtl:
+            style += "_rtl"
+        return self.paragraph(self.inlines(el).strip(), anchor, style=style)
 
     def paragraph(self, text: str, anchor: str | None = None, style: str = "Text_20_body") -> str:
         return f'<text:p text:style-name="{style}">{self.bookmark(anchor)}{text}</text:p>'
@@ -784,6 +813,17 @@ def _list_levels(bullet: bool) -> str:
     return "".join(out)
 
 
+def _rtl_paragraph_styles() -> str:
+    out = []
+    for parent in ("Text_20_body", "Quotations"):
+        for align in ("", *_ODT_RTL_ALIGN.values()):
+            name = f"{parent}_{align}_rtl" if align else f"{parent}_rtl"
+            props = f' fo:text-align="{align}"' if align else ""
+            out.append(f'<style:style style:name="{name}" style:family="paragraph" style:parent-style-name="{parent}">'
+                       f'<style:paragraph-properties style:writing-mode="rl-tb"{props}/></style:style>')
+    return "".join(out)
+
+
 _AUTOMATIC = (
     "<office:automatic-styles>"
     '<style:style style:name="fr_math" style:family="graphic" style:parent-style-name="Formula">'
@@ -796,6 +836,7 @@ _AUTOMATIC = (
     + "".join(f'<style:style style:name="{parent}_{align}" style:family="paragraph" style:parent-style-name="{parent}">'
               f'<style:paragraph-properties fo:text-align="{align}"/></style:style>'
               for parent in ("Text_20_body", "Quotations") for align in _ODT_ALIGN.values())
+    + _rtl_paragraph_styles()
     + "</office:automatic-styles>")
 
 
