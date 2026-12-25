@@ -46,8 +46,9 @@ jobs:
   check:
     needs: wheels
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -62,6 +63,7 @@ jobs:
           merge-multiple: true
       - run: python -m pip install -e ".[dev]"
       - run: python -m pip install --no-index --find-links wheels bookport-native
+      - run: python -c "import bookport_native"
       - name: the tests, with the compiled decoders
         run: python -m pytest -q
       - name: the DjVu tests again, with the Python decoders

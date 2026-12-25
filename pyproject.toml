@@ -50,7 +50,11 @@ bookport = ["fonts/*.ttf.xz", "fonts/*.txt", "ps/afm/*.afm", "ps/afm/*.html"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Any warning fails a test: each one is either fixed or listed here with the reason.
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # Raising on these SWIG warnings can crash PyMuPDF at import on macOS (pymupdf/PyMuPDF#4392).
+    "default:^builtin type (SwigPyPacked|SwigPyObject|swigvarlink) has no __module__ attribute$:DeprecationWarning",
+]
 
 [tool.ruff]
 line-length = 130
