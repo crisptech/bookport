@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from . import __version__, formats, read
@@ -50,6 +51,12 @@ def main(argv=None) -> int:
         ap.print_usage()
         return 2
     try:
+        if a.output:
+            try:
+                if os.path.samefile(a.source, a.output):
+                    raise BookportError("Source and output are the same file. Choose a different output path.")
+            except FileNotFoundError:
+                pass  # A new output has no file identity yet.
         if a.output and not a.info and not (a.page_size or a.text_size or a.epub_version or a.pictures):
             from pathlib import Path
 
@@ -67,6 +74,7 @@ def main(argv=None) -> int:
                 "series": md.series, "series_index": md.series_index, "description": md.description,
                 "documents": len(book.spine), "images": len(book.images()), "cover": book.cover,
                 "words": book.word_count(),
+                "lost": book.lost,
                 "toc": [{"depth": d, "title": e.title, "href": e.href} for d, e in book.toc_walk()],
             }, indent=1, ensure_ascii=False))
             if not a.output:
@@ -88,6 +96,8 @@ def main(argv=None) -> int:
             count = picture_links.get()
         finally:
             picture_links.reset(token)
+        for message in book.lost:
+            print(f"bookport: warning: {message}", file=sys.stderr)
         if count:
             noun = "link" if count == 1 else "links"
             print(f"bookport: warning: wrote {count} picture {noun} without saving the pictures. "
