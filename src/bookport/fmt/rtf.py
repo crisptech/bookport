@@ -158,12 +158,15 @@ class _Parser:
         # The text of the last {\listtext} group. Word writes it before the paragraph's own \pard, so
         # it waits here, where \pard can't reach it, for the paragraph it belongs to.
         self.pending_marker = ""
+        self._border_side: str | None = None
+        self._rule_pending = False
 
     @staticmethod
     def _new_pprops():
         return {
             "align": "", "direction": "", "li": 0, "fi": 0, "style": 0,
             "outline": None, "intbl": False, "pagebreak": False, "ls": 0, "ilvl": 0, "marker": "",
+            "brdrb": False,
         }
 
     def _list_word(self, dest: str, w: str, n: int | None) -> None:
@@ -330,7 +333,7 @@ class _Parser:
                 elif ending == "field":
                     field = self.link_stack.pop() if self.link_stack else None
                 elif ending == "footnote" and footnote_depth is not None:
-                    self._end_para()
+                    self._end_para(implicit=True)
                     note = self.paras[footnote_depth:]
                     del self.paras[footnote_depth:]
                     self.cur_runs = self._saved_runs
@@ -514,7 +517,19 @@ class _Parser:
                 self.pprops["intbl"] = True
             elif w == "pard":
                 keep_tbl = False
+                self._border_side = None
+                self._rule_pending = False
                 self.pprops = {**self._new_pprops(), "intbl": keep_tbl, "pagebreak": self.pprops.get("pagebreak", False)}
+            elif w == "brdrb":
+                self._border_side = "b"
+                self.pprops["brdrb"] = True
+                self._rule_pending = True
+            elif w in _OTHER_BORDER_SIDES:
+                self._border_side = w
+            elif w in ("brdrnone", "brdrnil"):
+                if self._border_side == "b":
+                    self.pprops["brdrb"] = False
+                    self._rule_pending = False
             elif w == "plain":
                 state.plain()
             elif w == "b":
@@ -568,13 +583,17 @@ class _Parser:
             elif w == "listtext" or w == "pntext":
                 pass
         flush_bytes()
-        self._end_para()
+        self._end_para(implicit=True)
         self._end_row(force=True)
 
-    def _end_para(self, cell=False):
+    def _end_para(self, cell=False, implicit=False):
         runs = self.cur_runs
         self.cur_runs = []
         props = dict(self.pprops)
+        if implicit and not runs and not self._rule_pending:
+            props["brdrb"] = False
+        self._border_side = None
+        self._rule_pending = False
         marker, self.pending_marker = self.pending_marker, ""
         in_cell = cell or props.get("intbl")
         if marker and runs and (in_cell or not props.get("ls")):
@@ -614,6 +633,22 @@ class _Parser:
 
 
 _MERGE_WORDS = {"clmgf", "clmrg", "clvmgf", "clvmrg"}
+_OTHER_BORDER_SIDES = frozenset({
+    "brdrt", "brdrl", "brdrr", "brdrbar", "brdrbtw", "box",
+    "clbrdrt", "clbrdrb", "clbrdrl", "clbrdrr",
+    "trbrdrt", "trbrdrb", "trbrdrl", "trbrdrr", "trbrdrh", "trbrdrv",
+    "pgbrdrt", "pgbrdrb", "pgbrdrl", "pgbrdrr", "chbrdr",
+})
+
+
+def _is_empty_runs(runs: list) -> bool:
+    """True when a paragraph has no non-whitespace text and no embedded objects."""
+    for text, style in runs:
+        if style and isinstance(style[0], str):
+            return False
+        if text.strip():
+            return False
+    return True
 
 
 def _table_grid(rows) -> list[list[tuple]]:
@@ -759,6 +794,13 @@ def _emit(book: Book, p: _Parser) -> None:
     def is_item(props) -> bool:
         return bool(props.get("ls")) and not heading_level(props) and props.get("ls") not in heading_lists
 
+    def is_rule(para) -> bool:
+        if "table" in para:
+            return False
+        props = para["props"]
+        return (bool(props.get("brdrb")) and _is_empty_runs(para["runs"])
+                and not heading_level(props) and not is_item(props))
+
     # For each paragraph, the next one that decides whether a list goes on past it: tables, blank lines and
     # indented paragraphs with no \ls are passed over. One pass from the end, so a long run of blank lines
     # costs nothing per line.
@@ -768,7 +810,7 @@ def _emit(book: Book, p: _Parser) -> None:
         deciding[at] = nearest
         para = p.paras[at]
         props = para.get("props", {})
-        if "table" in para or para.get("empty") or \
+        if "table" in para or (para.get("empty") and not is_rule(para)) or \
                 (not props.get("ls") and props.get("li", 0) > 0 and not heading_level(props)):
             continue
         nearest = at
@@ -829,6 +871,10 @@ def _emit(book: Book, p: _Parser) -> None:
             root, body = markup.new_document(book.metadata.title, lang)
             docs.append((root, body))
             size = 0
+        if is_rule(para):
+            lists.clear()
+            ET.SubElement(body, "hr")
+            continue
         if para.get("empty"):
             if lists and list_goes_on(index):
                 continue  # the blank line a writer leaves after a table inside an item

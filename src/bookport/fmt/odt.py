@@ -121,6 +121,16 @@ def _meta(z) -> Metadata:
     return md
 
 
+_INLINE_WRAPPERS = frozenset({"b", "i", "u", "s", "sup", "sub", "code", "span"})
+
+
+def _empty_para(el: ET.Element) -> bool:
+    """True when a paragraph holds only whitespace (possibly inside empty formatting spans)."""
+    if markup.text_of(el).strip():
+        return False
+    return all(c.tag in _INLINE_WRAPPERS for c in el.iter() if c is not el)
+
+
 class _Converter:
     def __init__(self, book, z, style_roots):
         self.book, self.z = book, z
@@ -146,6 +156,7 @@ class _Converter:
                     "align": pp.get(q("fo", "text-align"), "") if pp is not None else "",
                     "break": pp is not None and pp.get(q("fo", "break-before")) == "page",
                     "outline": s.get(q("style", "default-outline-level")),
+                    "border_bottom": pp.get(q("fo", "border-bottom")) if pp is not None else None,
                 }
             for ls in root.iter(q("text", "list-style")):
                 levels = {}
@@ -178,6 +189,25 @@ class _Converter:
             name = self.styles[name]["parent"]
             seen += 1
         return None
+
+    def _is_rule_style(self, sname: str | None) -> bool:
+        seen = 0
+        cur = sname
+        while cur and seen < 20:
+            st = self.styles.get(cur)
+            if st is None:
+                return cur == "Horizontal_20_Line"
+            bdr = st["border_bottom"]
+            if bdr is not None:
+                tokens = bdr.strip().lower().split()
+                if not tokens or "none" in tokens or "hidden" in tokens:
+                    return False
+                return not re.fullmatch(r"0+(?:\.0+)?(?:pt|px|cm|mm|in|pc|em|rem)?", tokens[0])
+            if cur == "Horizontal_20_Line" or st["display"] == "horizontal line":
+                return True
+            cur = st["parent"]
+            seen += 1
+        return False
 
     def blocks(self, el, parent, list_style=None, depth=1):
         for c in el:
@@ -224,7 +254,10 @@ class _Converter:
                     el2 = prev
                 if el2.tag == "pre":
                     self.last_pre = el2
-                if el2.tag == "p" and not len(el2) and not (el2.text or "").strip():
+                if el2.tag == "p" and "quot" not in display and self._is_rule_style(sname) and _empty_para(el2):
+                    el2.clear()
+                    el2.tag = "hr"
+                elif el2.tag == "p" and not len(el2) and not (el2.text or "").strip():
                     el2.text = " "
                 # a formula alone in its paragraph is a display equation
                 maths = [m for m in el2 if m.tag == "math"]

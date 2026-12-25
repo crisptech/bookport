@@ -60,6 +60,29 @@ def _on(el, tag) -> bool | None:
     return v not in ("0", "false", "off", "none")
 
 
+def _bottom_border(ppr) -> bool | None:
+    """Whether pPr/pBdr/bottom draws a visible border: None when absent, False for none/nil."""
+    if ppr is None:
+        return None
+    pbdr = ppr.find(w("pBdr"))
+    if pbdr is None:
+        return None
+    bottom = pbdr.find(w("bottom"))
+    if bottom is None:
+        return None
+    return (bottom.get(w("val")) or "").lower() not in ("", "none", "nil")
+
+
+_INLINE_WRAPPERS = frozenset({"b", "i", "u", "s", "sup", "sub", "code", "span"})
+
+
+def _empty_para(el: ET.Element) -> bool:
+    """True when a paragraph holds only whitespace (possibly inside empty formatting runs)."""
+    if markup.text_of(el).strip():
+        return False
+    return all(c.tag in _INLINE_WRAPPERS for c in el.iter() if c is not el)
+
+
 # --- reading -----------------------------------------------------------------------------------
 
 class _Styles:
@@ -76,6 +99,7 @@ class _Styles:
                 "bold": _on(s.find(w("rPr")), "b"), "italic": _on(s.find(w("rPr")), "i"),
                 "outline": _wval(s.find(w("pPr")), "outlineLvl"), "jc": _wval(s.find(w("pPr")), "jc"),
                 "mono": self._mono(s.find(w("rPr"))),
+                "bottom_border": _bottom_border(s.find(w("pPr"))),
             }
             if s.get(w("type")) == "paragraph" and s.get(w("default")) in ("1", "true"):
                 self.default_para = sid
@@ -437,9 +461,18 @@ class _Converter:
             if el.tag == "p" and not len(el) and not (el.text or "").strip() and el in list(parent):
                 parent.remove(el)
             return
-        if el.tag == "p" and not len(el) and not (el.text or "").strip():
+        if el.tag == "p" and not kind and self._is_rule(ppr, sid) and _empty_para(el):
+            el.clear()
+            el.tag = "hr"
+        elif el.tag == "p" and not len(el) and not (el.text or "").strip():
             el.text = " "  # keep empty paragraphs as spacing
         self.size += len(markup.text_of(el))
+
+    def _is_rule(self, ppr, sid) -> bool:
+        bdr = _bottom_border(ppr)
+        if bdr is not None:
+            return bdr
+        return bool(self.styles.prop(sid, "bottom_border"))
 
     def take_boxes(self, shape) -> bool:
         """Keep the text boxes of a drawing (LibreOffice opens each line of a PDF as one) for after
