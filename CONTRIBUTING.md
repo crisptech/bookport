@@ -10,6 +10,17 @@ Security problems go through [SECURITY.md](SECURITY.md) instead, not a public is
 
 ## Making a change
 
+On Linux or macOS:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m pytest
+.venv/bin/ruff check .
+```
+
+On Windows:
+
 ```
 python -m venv .venv
 .venv\Scripts\pip install -e .[dev]
