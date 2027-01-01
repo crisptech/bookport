@@ -1136,7 +1136,7 @@ class _ToTex:
         kids = _kids(el)
         if len(kids) == 2 and _local(kids[1].tag) == "mo" and kids[1].text in table:
             name = table[kids[1].text or ""]
-            if name in ("overbrace", "underbrace", "overbracket", "underbracket", "overparen", "underparen") \
+            if name in ("overbrace", "underbrace", "overbracket", "underbracket", "overparen", "underparen", "overline", "underline") \
                     or kids[1].get("accent") == "true" or kids[1].get("accentunder") == "true" \
                     or el.get("accent") == "true" or el.get("accentunder") == "true" \
                     or unicodedata.combining(kids[1].text or " "):
@@ -1148,6 +1148,8 @@ class _ToTex:
         if _local(base.tag) == "mo" and base.text in BIG_CHARS:
             return CHAR_TEX.get(base.text or "", base.text or ""), (base.text or "") not in INTEGRALS
         name = _func_name(base)
+        if name is None and _local(base.tag) == "mi" and base.text in LIMIT_FUNCTIONS:
+            name = base.text  # lim below its limit, the sign for applying it after both
         if name is not None:
             return self.function(name, False), name in LIMIT_FUNCTIONS
         return None
@@ -1376,6 +1378,9 @@ class _ToTex:
                 env = "gathered" if len(aligns) <= 1 and el.get("displaystyle") == "true" else "matrix"
             else:
                 env = "array"
+        if env in ("cases", "rcases"):  # lines that meet at their beginning have nothing before it
+            while rows and all(len(r) > 1 and not r[0] for r in rows):
+                rows = [r[1:] for r in rows]
         body = " \\\\ ".join(" & ".join(r) for r in rows)
         if env == "array":
             spec = "".join({"left": "l", "right": "r"}.get(a, "c") for a in aligns) or "c"

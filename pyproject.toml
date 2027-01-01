@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bookport"
 dynamic = ["version"]
-description = "Read and write ebooks in every format (EPUB, MOBI, AZW3, PDF, FB2, LIT, LRF, ...) and nine markup languages, read DjVu, and turn PostScript and EPS into PDF and back, in pure Python. No Calibre, no Pandoc, no Ghostscript, no dependencies."
+description = "Read and write most ebook formats (EPUB, MOBI, AZW3, PDF, FB2, LIT, LRF, ...) and nine markup languages, read DjVu, and turn PostScript and EPS into PDF and back, in pure Python. No Calibre, no Pandoc, no Ghostscript, no dependencies."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
-authors = [{ name = "Pure Tech" }]
+license-files = ["LICENSE", "src/bookport/fonts/OFL.txt"]
+authors = [{ name = "Crisp Tech" }]
 requires-python = ">=3.10"
 dependencies = []
 keywords = ["ebook", "epub", "mobi", "azw3", "kindle", "pdf", "fb2", "lit", "lrf", "postscript", "eps", "converter"]
@@ -27,16 +27,17 @@ classifiers = [
 
 [project.optional-dependencies]
 images = ["pillow>=10"]
+scripts = ["typeport @ https://github.com/crisptech/typeport/releases/download/v0.1.0/typeport-0.1.0-py3-none-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64'"]  # Hindi, Thai, Khmer and other scripts whose letters join or change places, in PDFs
 dev = ["pytest>=8", "ruff>=0.16,<0.17", "pymupdf>=1.24", "pillow>=10", "fonttools>=4.50", "numpy>=1.24"]  # PyMuPDF and fontTools: independent readers to check output against; numpy compares pictures
 
 [project.scripts]
 bookport = "bookport.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/puretechteam/bookport"
-Source = "https://github.com/puretechteam/bookport"
-Issues = "https://github.com/puretechteam/bookport/issues"
-Changelog = "https://github.com/puretechteam/bookport/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/crisptech/bookport"
+Source = "https://github.com/crisptech/bookport"
+Issues = "https://github.com/crisptech/bookport/issues"
+Changelog = "https://github.com/crisptech/bookport/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
 version = { attr = "bookport.__version__" }

@@ -43,8 +43,8 @@ def test_writing_direction_and_alignment_are_separate(tmp_path):
     assert paragraphs["שלום"] is not None
     assert paragraphs["שלום"].get(mode) == "rl-tb"
     assert paragraphs["Inherited"].get(mode) == "rl-tb"
-    assert paragraphs["Inherited"].get(align) == "end"
-    assert paragraphs["Physical right"].get(align) == "start"
+    assert paragraphs["Inherited"].get(align) == "left"
+    assert paragraphs["Physical right"].get(align) == "right"
     assert paragraphs["Reset"] is None
     assert paragraphs["Right aligned only"].get(mode) is None
 

@@ -52,6 +52,8 @@ class Cell:
     colspan: int = 1
     rowspan: int = 1
     align: str = ""
+    blocks: list[Block] = field(default_factory=list)  # a cell holding a list: its paragraphs, for writers that keep
+    # lists in cells (RTF); runs still hold the same text, one line each
 
 
 @dataclass
@@ -60,7 +62,6 @@ class Block:
     runs: list[Run] = field(default_factory=list)
     level: int = 0  # heading level 1-6
     align: str = ""  # left, right, center, justify
-    direction: str = ""  # "rtl" for a right-to-left paragraph; "" or "ltr" otherwise
     indent: float = 0.0  # first-line indent, em
     margin_left: float = 0.0  # em
     margin_right: float = 0.0
@@ -81,6 +82,7 @@ class Block:
     quote: bool = False  # inside a blockquote
     offscreen: bool = False  # moved off the page by CSS (text kept for screen readers): skip on paged output
     line_height: float = 0.0  # multiple of the font size; 0 = writer default
+    direction: str = ""  # "rtl" or "ltr" where the document says so
     list_key: int = 0  # the list a list item (or a paragraph inside one) belongs to; 0 outside lists
     list_type: str = ""  # its CSS list-style-type: disc, decimal, lower-alpha, ...
     list_start: int = 1  # the number its first item has
@@ -251,14 +253,13 @@ class _Walker:
 
     def _new_block(self, ctx) -> Block:
         b = Block(kind=ctx.get("kind", "p"), level=ctx.get("level", 0), align=ctx.get("align", ""),
-                  direction=ctx.get("direction", ""),
                   indent=ctx.get("indent", 0.0), margin_left=ctx.get("margin_left", 0.0),
                   margin_right=ctx.get("margin_right", 0.0),
                   margin_top=ctx.get("margin_top", 0.0) if ctx.get("first", True) else 0.0,
                   margin_bottom=ctx.get("margin_bottom", 0.0),
                   size=ctx.get("size", 1.0), depth=ctx.get("depth", 0), doc=self.href,
                   quote=ctx.get("quote", False), line_height=ctx.get("line_height", 0.0),
-                  offscreen=ctx.get("offscreen", False), list_key=ctx.get("list_key", 0),
+                  offscreen=ctx.get("offscreen", False), list_key=ctx.get("list_key", 0), direction=ctx.get("direction", ""),
                   list_type=ctx.get("list_type", ""), list_start=ctx.get("list_start", 1), role=ctx.get("role", ""))
         if ctx.get("marker") and ctx.get("first", True):
             b.marker = ctx["marker"]
@@ -278,6 +279,8 @@ class _Walker:
         if body is None:
             return []
         ctx = {"kind": "p", "first": True}
+        for el in (self.root, body):
+            _direction(el, self.styles.get(el, {}), ctx)
         if body.get("id"):
             self.pending_anchors.append(f"{self.href}#{body.get('id')}")
         self._children(body, self._run_style(body, self.styles.get(body, {}), Run()), ctx, pre=False)
@@ -403,12 +406,10 @@ class _Walker:
             self._list_counters[el] = sub["counter"]
         if tag == "blockquote":
             sub["quote"] = True
+        _direction(el, style, sub)
         align = style.get("text-align", "")
-        sub["align"] = {"start": "left", "end": "right", "-webkit-center": "center"}.get(align, align)
-        # A paragraph's direction: its own dir attribute or CSS direction, else
-        # its parent's. Only "rtl" changes anything; left-to-right is the default.
-        direction = (el.get("dir") or style.get("direction", "")).strip().lower()
-        sub["direction"] = direction if direction in ("rtl", "ltr") else ctx.get("direction", "")
+        sides = ("right", "left") if sub["direction"] == "rtl" else ("left", "right")
+        sub["align"] = {"start": sides[0], "end": sides[1], "-webkit-center": "center"}.get(align, align)
         sub["indent"] = cssmod.length(style.get("text-indent"), size, percent_of=size * 30) / size if style.get("text-indent") else 0.0
         ml = cssmod.length(style.get("margin-left"), size, percent_of=size * 30) + cssmod.length(style.get("padding-left"), size, percent_of=size * 30)
         mr = cssmod.length(style.get("margin-right"), size, percent_of=size * 30)
@@ -504,10 +505,19 @@ class _Walker:
                         continue
                     runs.extend(b.runs)
                     runs.append(Run(text="\n"))
+                blocks = []
+                if any(b.marker and b.list_key for b in inner):
+                    for b in inner:
+                        if b.kind == "table":
+                            b = Block(runs=[r for row_ in b.rows for c in row_ for r in [*c.runs, Run(text=" ")]])
+                        blocks.append(b)
+                    if _trim(self.cur):
+                        blocks.append(Block(runs=_trim(list(self.cur))))
                 runs.extend(self.cur)
                 self.cur = saved
                 row.append(Cell(_trim(runs), header=cell.tag == "th", colspan=number(cell.get("colspan"), 1, 1, 1000),
-                                rowspan=number(cell.get("rowspan"), 1, 1, 65534), align=st.get("text-align", "")))
+                                rowspan=number(cell.get("rowspan"), 1, 1, 65534), align=st.get("text-align", ""),
+                                blocks=blocks))
             if row:
                 rows.append(row)
         if rows:
@@ -559,6 +569,21 @@ def _offscreen(style: dict) -> bool:
             except (TypeError, ValueError):
                 pass
     return False
+
+
+def _direction(el, style: dict, ctx: dict) -> None:
+    """Sets ctx["direction"], the way an element's text reads: as its dir attribute says it, else its own style, else
+    what it stands in ("" for auto and where nothing says). ``style`` holds inherited values too, so a direction in it
+    is the element's own only where it differs from the one outside."""
+    said = (el.get("dir") or "").strip().lower()
+    css, above = style.get("direction", ""), ctx.get("css_direction", "")
+    ctx["css_direction"] = css
+    if said in ("rtl", "ltr", "auto"):
+        ctx["direction"] = "" if said == "auto" else said
+    elif css in ("rtl", "ltr") and (css != above or not ctx.get("direction")):
+        ctx["direction"] = css
+    else:
+        ctx.setdefault("direction", "")
 
 
 def visible(blocks: list[Block]) -> list[Block]:

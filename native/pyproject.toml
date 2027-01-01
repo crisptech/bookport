@@ -4,15 +4,16 @@ build-backend = "maturin"
 
 [project]
 name = "bookport-native"
-version = "0.4.0"
+version = "0.5.0"
 description = "Compiled DjVu decoders for bookport: the same results, much faster. Optional: bookport works without them."
 license = "MIT"
-authors = [{ name = "Pure Tech" }]
+license-files = ["LICENSE", "THIRD-PARTY.md", "licenses/*"]
+authors = [{ name = "Crisp Tech" }]
 requires-python = ">=3.10"
 classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: 3"]
 
 [project.urls]
-Source = "https://github.com/puretechteam/bookport"
+Source = "https://github.com/crisptech/bookport"
 
 [tool.maturin]
 module-name = "bookport_native"

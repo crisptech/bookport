@@ -304,7 +304,28 @@ def single_page(book: Book, inline_images: bool = True) -> ET.Element:
         section.text = dbody.text
         for child in list(dbody):
             section.append(child)
+    _endnotes(body)
     return root
+
+
+_HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+
+
+def _endnotes(body: ET.Element) -> None:
+    """A page of nothing but notes that the text calls (the "Notes" page a Word, OpenDocument or RTF reader makes)
+    is written as HTML's endnotes: a rule and the notes, with no heading the source never had."""
+    called = {a.get("href", "")[1:] for a in body.iter("a") if a.get("href", "").startswith("#")}
+    for section in body.findall("section"):
+        kids = list(section)
+        notes = [c for c in kids if c.tag == "aside" and c.get("epub:type", "") in ("footnote", "endnote", "rearnote")]
+        if not notes or (section.text or "").strip() or any(c not in notes and c.tag not in _HEADINGS for c in kids) \
+                or any(n.get("id", "") not in called for n in notes):
+            continue
+        for c in kids:
+            if c.tag in _HEADINGS:
+                section.remove(c)
+        section.set("role", "doc-endnotes")
+        section.insert(0, ET.Element("hr"))
 
 
 def _doc_ids(book):

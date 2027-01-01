@@ -10,6 +10,7 @@ metadata are included.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import lzma
@@ -17,13 +18,13 @@ import os
 import re
 import struct
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import flow as flowmod
 from ..book import Book, is_external
 from ..errors import BookportError
-from . import textlayer, ttf, xmp
+from . import scripts, textlayer, ttf, xmp
 from .objects import Name, Ref, Writer
 
 PAGE_SIZES = {"phone": (252.0, 448.0), "ereader": (259.0, 346.0), "a5": (419.53, 595.28), "a4": (595.28, 841.89),
@@ -76,7 +77,7 @@ def font_bytes(style: str) -> bytes:
 class Fonts:
     def __init__(self):
         self.slots: dict[str, Slot] = {}
-        self._fallbacks: list[Slot] | None = None
+        self._files: dict[str, Slot | None] = {}
         self._cover: dict[str, Slot | None] = {}
 
     def get(self, style: str) -> Slot:
@@ -84,21 +85,17 @@ class Fonts:
             self.slots[style] = Slot(f"F{len(self.slots) + 1}", ttf.load(font_bytes(style)))
         return self.slots[style]
 
-    def fallbacks(self) -> list[Slot]:
-        if self._fallbacks is None:
-            self._fallbacks = []
-            extra = os.environ.get("BOOKPORT_FALLBACK_FONTS", "")
-            for path in [p for p in extra.split(os.pathsep) if p] + SYSTEM_FALLBACKS:
-                try:
-                    if not os.path.isfile(path):
-                        continue
+    def opened(self, path: str) -> Slot | None:
+        """A font of the system, or None where it isn't there or can't be embedded."""
+        if path not in self._files:
+            slot = None
+            with contextlib.suppress(BookportError, OSError, struct.error, IndexError):
+                if os.path.isfile(path):
                     font = ttf.load(Path(path).read_bytes())
-                except (BookportError, OSError, struct.error, IndexError):
-                    continue
-                if font.embeddable:
-                    slot = Slot(f"FB{len(self._fallbacks) + 1}", font)
-                    self._fallbacks.append(slot)
-        return self._fallbacks
+                    if font.embeddable:
+                        slot = Slot(f"FB{sum(s is not None for s in self._files.values()) + 1}", font)
+            self._files[path] = slot
+        return self._files[path]
 
     def for_char(self, ch: str, style: str) -> Slot:
         primary = self.get(style)
@@ -109,11 +106,9 @@ class Fonts:
             return regular
         key = ch
         if key not in self._cover:
-            found = None
-            for slot in self.fallbacks():
-                if slot.font.has(ch):
-                    found = slot
-                    break
+            extra = [p for p in os.environ.get("BOOKPORT_FALLBACK_FONTS", "").split(os.pathsep) if p]
+            slots = (self.opened(p) for p in [*extra, *(scripts.fonts_for(ch) if SYSTEM_FALLBACKS else ()), *SYSTEM_FALLBACKS])
+            found = next((slot for slot in slots if slot is not None and slot.font.has(ch)), None)
             if found is not None and found.name not in [s.name for s in self.slots.values()]:
                 self.slots[found.name] = found
             self._cover[key] = found
@@ -135,6 +130,8 @@ class Item:
     anchors: tuple = ()
     image: str = ""
     height: float = 0.0
+    word: scripts.Word | None = None  # its glyphs, where they aren't one for each character
+    cut: bool = False  # a line may end after it, though no space follows
 
 
 @dataclass
@@ -146,6 +143,7 @@ class Line:
     descent: float
     last: bool = False
     indent: float = 0.0
+    rtl: bool = False
 
 
 @dataclass
@@ -250,6 +248,8 @@ class Typesetter:
             color = _color(r.color)
             href = r.href
             text = r.text.upper() if r.smallcaps else r.text
+            text = unicodedata.normalize("NFC", text)
+            hard = scripts.NEEDS.search(text) is not None
             first = True
             for part in re.split(r"(\n| +|\t)", text):
                 if not part:
@@ -265,22 +265,39 @@ class Typesetter:
                     w = slot.font.width(" ", rsize) * len(spaces)
                     out.append(Item("space", spaces, slot, rsize, w, rise, color, r.underline, r.strike, href, anchors))
                     continue
+                if not hard:
+                    slot = self.fonts.get(style)
+                    if slot.font.sets(part):
+                        out.append(Item("text", part, slot, rsize, slot.font.width(part, rsize), rise, color, r.underline, r.strike, href, anchors))
+                        continue
                 # split by the font that has each character
                 seg = ""
                 seg_slot = None
-                for ch in unicodedata.normalize("NFC", part):
-                    slot = self.fonts.for_char(ch, style)
+                for ch in part:
+                    slot = seg_slot if seg_slot is not None and hard and ch in scripts.JOINERS else self.fonts.for_char(ch, style)
                     if seg and slot is not seg_slot:
-                        out.append(Item("text", seg, seg_slot, rsize, seg_slot.font.width(seg, rsize), rise, color,
-                                        r.underline, r.strike, href, anchors))
+                        out += self.pieces(Item("text", seg, seg_slot, rsize, 0.0, rise, color, r.underline, r.strike, href, anchors), hard)
                         anchors = ()
                         seg = ""
                     seg_slot = slot
                     seg += ch
                 if seg:
-                    out.append(Item("text", seg, seg_slot, rsize, seg_slot.font.width(seg, rsize), rise, color,
-                                    r.underline, r.strike, href, anchors))
+                    out += self.pieces(Item("text", seg, seg_slot, rsize, 0.0, rise, color, r.underline, r.strike, href, anchors), hard)
         return out
+
+    @staticmethod
+    def pieces(it: Item, hard: bool = True) -> list[Item]:
+        """A word, or part of one, in one font: as it is, or cut where its script changes and where a line may end in it,
+        each piece with its glyphs."""
+        font = it.slot.font
+        if not hard:
+            it.width = font.width(it.text, it.size)
+            return [it]
+        out = []
+        for text, word, cut in scripts.split(font, it.text):
+            width = font.width(text, it.size) if word is None else word.width * it.size / font.units
+            out.append(replace(it, text=text, word=word, cut=cut, width=width, anchors=() if out else it.anchors))
+        return out or [replace(it, text="")]
 
     def image_item(self, run, size) -> Item:
         info = self.image(run.image)
@@ -305,6 +322,12 @@ class Typesetter:
             if it.kind == "space" or it.kind == "break":
                 words.append((cur, cur_w, it))
                 cur, cur_w = [], 0.0
+            elif it.word is not None or it.cut:
+                cur.append(it)
+                cur_w += it.width
+                if it.cut:
+                    words.append((cur, cur_w, None))
+                    cur, cur_w = [], 0.0
             elif it.kind == "text" and CJK.search(it.text):
                 # every CJK character is a break opportunity
                 for k, ch in enumerate(it.text):
@@ -376,8 +399,22 @@ class Typesetter:
                             line.append(it)
                             line_w += it.width
                             continue
+                        if it.word is not None:
+                            chunk, wide = "", 0.0
+                            for part in it.word.syllables or scripts.letters(it.text):
+                                more = sum(p.width for p in self.pieces(replace(it, text=chunk + part)))
+                                if line_w + more > avail + 0.01 and (chunk or line):
+                                    if chunk:
+                                        line += self.pieces(replace(it, text=chunk))
+                                        line_w += wide
+                                    finish(False)
+                                    chunk, more = "", sum(p.width for p in self.pieces(replace(it, text=part)))
+                                chunk, wide = chunk + part, more
+                            line += self.pieces(replace(it, text=chunk))
+                            line_w += wide
+                            continue
                         chunk = ""
-                        for ch in it.text:
+                        for ch in scripts.letters(it.text):
                             cw = it.slot.font.width(chunk + ch, it.size)
                             if line_w + cw > avail + 0.01 and (chunk or line):
                                 if chunk:
@@ -422,8 +459,9 @@ class Typesetter:
     # --- drawing -------------------------------------------------------------------------------
     def draw_line(self, line: Line, x0: float, width: float, align: str, baseline: float):
         ops = self.page.ops
+        items = self.arranged(line)
         slack = width - line.indent - line.width
-        x = x0 + line.indent
+        x = x0 if line.rtl else x0 + line.indent
         gap = 0.0
         if align == "center":
             x += max(0.0, slack) / 2
@@ -434,6 +472,8 @@ class Typesetter:
             gap = slack / line.spaces
             if gap > space_w * 2.5:
                 gap = 0.0  # too loose: leave the line ragged rather than stretch it
+        if align == "justify" and line.rtl and not gap:
+            x += max(0.0, slack)
         # one text object per line: glyphs advance the position themselves, so a TJ array with the
         # justification gaps as kerns places every word exactly where the layout put it
         text_ops: list[bytes] = []
@@ -445,7 +485,8 @@ class Typesetter:
                 text_ops.append(b"[" + b"".join(tj) + b"] TJ\n")
                 tj.clear()
 
-        for it in line.items:
+        with_word = False  # a space drawn with the word before it
+        for at, it in enumerate(items):
             for a in it.anchors:
                 self.anchors.setdefault(a, (len(self.pages) - 1, baseline + line.ascent))
             if it.kind == "image":
@@ -461,7 +502,9 @@ class Typesetter:
                 state["placed"] = False  # text after the picture needs its position set again
                 continue
             w = it.width + (gap if it.kind == "space" else 0.0)
-            if it.text and it.slot is not None:
+            if with_word:
+                with_word = False
+            elif it.text and it.slot is not None:
                 key = (it.slot.name, it.size)
                 if key != state["font"]:
                     flush()
@@ -479,9 +522,23 @@ class Typesetter:
                     flush()
                     text_ops.append(b"1 0 0 1 %s %s Tm\n" % (_fmt(x), _fmt(baseline)))
                     state["placed"] = True
-                glyphs = self.encode(it.slot, it.text)
-                kerned = self.kerned(it.slot.font, it.text, glyphs) if len(it.text) > 1 and it.kind != "space" else None
-                for part in kerned or (b"<" + glyphs + b">",):
+                if it.word is not None and it.word.places is not None:
+                    flush()
+                    after = items[at + 1] if at + 1 < len(items) else None
+                    with_word = after is not None and after.kind == "space" and it.slot.font.has(" ")
+                    text_ops += self.placed(it, x, baseline, len(after.text) if with_word and after is not None else 0)
+                    state["placed"] = False
+                    state["rise"] = None
+                    glyphs = b""
+                elif it.word is not None:
+                    for g, ch in zip(it.word.glyphs, it.word.chars, strict=True):
+                        it.slot.used.setdefault(g, ch)
+                    glyphs = b"".join(b"%04X" % g for g in it.word.glyphs)
+                else:
+                    glyphs = self.encode(it.slot, it.text)
+                kerned = None if it.word is not None else \
+                    self.kerned(it.slot.font, it.text, glyphs) if len(it.text) > 1 and it.kind != "space" else None
+                for part in kerned or ((b"<" + glyphs + b">",) if glyphs else ()):
                     if part[:1] == b"<" and tj and tj[-1][:1] == b"<":
                         tj[-1] = tj[-1][:-1] + part[1:]  # one string for a run of glyphs with no kern between
                     else:
@@ -498,6 +555,76 @@ class Typesetter:
         flush()
         if text_ops:
             ops.append(b"BT\n" + b"".join(text_ops) + b"ET\n")
+
+    def arranged(self, line: Line) -> list[Item]:
+        """A line's items from left to right, those with text of both directions taken apart."""
+        items = line.items
+        if not line.rtl and scripts.NEEDS.search("".join([it.text for it in items])) is None:
+            return items
+        if any(it.cut for it in items):  # words with nothing between them are drawn as one: a reader would see a space there
+            items = []
+            for it in line.items:
+                last = items[-1] if items else None
+                if last is not None and last.cut and last.word and it.word and last.word.places and it.word.places and not it.anchors \
+                        and replace(it, text="", width=0, word=None, cut=False) == replace(last, text="", width=0, word=None, cut=False, anchors=()):
+                    a, b = last.word, it.word
+                    both = scripts.Word(a.glyphs + b.glyphs, a.chars + b.chars, a.width + b.width, a.places + b.places)
+                    items[-1] = replace(last, text=last.text + it.text, width=last.width + it.width, word=both, cut=it.cut)
+                else:
+                    items.append(it)
+        if not line.rtl and not any(it.text and scripts.RTL.search(it.text) for it in items):
+            return items
+        out = []
+        told = set()
+        order = scripts.arrange([None if it.kind == "image" else it.text for it in items],
+                                [it.word is not None or it.kind != "text" for it in items], line.rtl)
+        for k, text, whole in order:
+            it = items[k]
+            if not whole:
+                font = it.slot.font
+                text = "".join(new if font.has(new) else old for new, old in zip(text, (scripts.MIRRORED.get(c, c) for c in text), strict=True))
+                it = replace(it, text=text, width=font.width(text, it.size), anchors=() if k in told else it.anchors)
+            told.add(k)
+            out.append(it)
+        line.width = sum(it.width for it in out)
+        return out
+
+    def placed(self, it: Item, x: float, y: float, spaces: int = 0) -> list[bytes]:
+        """A word whose glyphs have places of their own, with what it says beside it (/ActualText). Glyphs of one height are one
+        text object. PDFium puts objects in order by where they start and says a word again when another came between, so one
+        for a raised mark starts where the word does, with a space that takes no room. The ``spaces`` after the word are drawn
+        with it: PDFium leaves out one of its own when the word's last glyph stands for more than one letter."""
+        font, unit = it.slot.font, 1000 / it.slot.font.units
+        for g, ch in zip(it.word.glyphs, it.word.chars, strict=True):
+            it.slot.used.setdefault(g, ch)
+        said = (it.text + " " * spaces).encode("utf-16-be").hex().upper().encode()
+        out = [b"/Span <</ActualText <FEFF%s>>> BDC\n" % said, b"0 Ts\n"]
+        space = font.glyph(" ")
+        at = pen = up = 0.0  # where the next glyph belongs and where the reader's pen is, in thousandths of the size
+        parts: list[bytes] = []
+        for i, (g, (advance, right, rise)) in enumerate(zip(it.word.glyphs, it.word.places, strict=True)):
+            if i and rise == up:
+                back = pen - (at + right * unit)
+                if abs(back) >= 0.5:
+                    pen -= back
+                    parts.append(_fmt(back))
+                parts.append(b"<%04X>" % g)
+            else:
+                if parts:
+                    out.append(b"[" + b"".join(parts) + b"] TJ\n")
+                up, pen = rise, at + right * unit
+                dx = 0.0 if i else pen * it.size / 1000
+                out.append(b"1 0 0 1 %s %s Tm\n" % (_fmt(x + dx), _fmt(y + it.rise + up * unit * it.size / 1000)))
+                parts = [b"<%04X>" % g]
+                if i:
+                    it.slot.used.setdefault(space, " ")
+                    parts.insert(0, b"<%04X> %s" % (space, _fmt(round(font.advance(space) * unit) - pen)))
+            pen += round(font.advance(g) * unit)
+            at += advance * unit
+        if spaces:
+            it.slot.used.setdefault(space, " ")
+            parts.append(b"<" + b"%04X" % space * spaces + b">")
+        return [*out, b"[" + b"".join(parts) + b"] TJ\n", b"EMC\n"]
 
     def encode(self, slot: Slot, text: str) -> bytes:
         font = slot.font
@@ -550,9 +677,10 @@ class Typesetter:
         indent = b.indent * size if b.kind == "p" and b.indent > 0 else 0.0
         lines = self.lines(items, width, indent=indent, keep_spaces=b.kind == "pre")
         lh = b.line_height if 1.0 <= (b.line_height or 0) <= 2.5 else (1.2 if b.kind == "h" else 1.38)
-        align = {"justify": "justify", "center": "center", "right": "right"}.get(b.align, "left")
+        rtl = scripts.rtl((r.text for r in b.runs), b.direction)
+        align = {"justify": "justify", "center": "center", "right": "right", "left": "left"}.get(b.align, "right" if rtl else "left")
         if b.kind == "pre":
-            align = "left"
+            align = "right" if rtl else "left"
         need_first = (lines[0].ascent + lines[0].descent) * lh / 1.25
         if b.keep_with_next:
             need_first += (self.base * 1.38) * 3
@@ -564,11 +692,17 @@ class Typesetter:
             if height > self.room() and self.y < self.ph - self.mt - 1:
                 self.new_page()
             baseline = self.y - line.ascent - (height - line.ascent - line.descent) / 2
+            line.rtl = rtl
             self.draw_line(line, x0, width, align, baseline)
             self.y -= height
 
-    def list_marker(self, b, size, x0):
+    def list_marker(self, b, size, x0, right=0.0):
+        """A list item's marker, left of `x0`, or right of `right` where the item reads from the right."""
         if not b.marker:
+            return
+        if right:
+            line = Line(self.items([flowmod.Run(text=b.marker)], size), 0.0, 0, 0.0, 0.0, rtl=True)
+            self.draw_line(line, right + size * 0.4, 0.0, "", self.y - size * 1.05)
             return
         parts: list[tuple[Slot, str]] = []  # the marker in the fonts that have its characters (Noto Serif has no ◦ or ▪)
         for ch in b.marker:
@@ -632,7 +766,7 @@ class Typesetter:
                 items = self.items(c.runs, size, scale=0.9)
                 if c.header:
                     for it in items:
-                        if it.slot is not None and it.slot is self.fonts.get("regular"):
+                        if it.slot is not None and it.word is None and it.slot is self.fonts.get("regular"):
                             it.slot = self.fonts.get("bold")
                             it.width = it.slot.font.width(it.text, it.size) if it.kind == "text" else it.width
                 natural = sum(it.width for it in items if it.kind != "break")
@@ -643,6 +777,8 @@ class Typesetter:
                         longest, cur = max(longest, cur), 0.0
                     else:
                         cur += it.width
+                        if it.cut:
+                            longest, cur = max(longest, cur), 0.0
                 longest = max(longest, cur)
                 if c.colspan == 1 and col < ncols:
                     mins[col] = max(mins[col], longest + 2 * pad)
@@ -662,6 +798,10 @@ class Typesetter:
         lefts = [self.ml]
         for wv in widths:
             lefts.append(lefts[-1] + wv)
+        turned = scripts.rtl((r.text for row in b.rows for c in row for r in c.runs), b.direction)
+        edges = lefts
+        if turned:  # its first column on the right
+            lefts = [self.ml + self.width - v + self.ml for v in edges]
         for a in b.anchors:
             self.anchors.setdefault(a, (len(self.pages) - 1, self.y))
         for row_items in cell_items:
@@ -686,7 +826,8 @@ class Typesetter:
                 top = self.y
                 slice_h = 0.0
                 for k, (c, _lines, col, w) in enumerate(laid):
-                    x0 = lefts[col] + pad
+                    x0 = (lefts[min(col + c.colspan, ncols)] if turned else lefts[col]) + pad
+                    rtl = scripts.rtl((r.text for r in c.runs), b.direction or ("rtl" if turned else ""))
                     y = top - pad
                     used = 0.0
                     while pending[k]:
@@ -694,15 +835,16 @@ class Typesetter:
                         lh = (ln.ascent + ln.descent) * 1.1
                         if used + lh > room and used > 0:
                             break
-                        self.draw_line(ln, x0, w, c.align if c.align in ("center", "right") else "left", y - ln.ascent)
+                        ln.rtl = rtl
+                        self.draw_line(ln, x0, w, c.align if c.align in ("center", "right", "left") else "right" if rtl else "left", y - ln.ascent)
                         y -= lh
                         used += lh
                         pending[k].pop(0)
                     slice_h = max(slice_h, used + 2 * pad)
                 for c, _lines, col, _w in laid:
-                    right = lefts[min(col + c.colspan, ncols)]
+                    left, right = sorted((lefts[col], lefts[min(col + c.colspan, ncols)]))
                     self.page.ops.append(b"0.55 G 0.5 w %s %s %s %s re S 0 G\n" % (
-                        _fmt(lefts[col]), _fmt(top - slice_h), _fmt(right - lefts[col]), _fmt(slice_h)))
+                        _fmt(left), _fmt(top - slice_h), _fmt(right - left), _fmt(slice_h)))
                 self.y -= slice_h
                 if not any(pending):
                     break
@@ -778,11 +920,12 @@ class Typesetter:
                     indent_l, indent_r = max(indent_l, self.base * 1.5), max(indent_r, self.base * 1.5)
                 indent_l = min(indent_l, self.width * 0.4)
                 indent_r = min(indent_r, self.width * 0.25)
-                x0 = self.ml + indent_l
+                turned = scripts.rtl((r.text for r in b.runs), b.direction)
+                x0 = self.ml + (indent_r if turned else indent_l)
                 width = self.width - indent_l - indent_r
                 if b.marker:
                     self.ensure(size * 1.4)
-                    self.list_marker(b, size, x0)
+                    self.list_marker(b, size, x0, x0 + width if turned else 0.0)
                 self.paragraph(b, size, x0, width, mono=b.kind == "pre")
             self.prev_bottom = min(max(b.margin_bottom, 0.0), 3.0) * self.base
         return self.write()
@@ -924,7 +1067,8 @@ class Typesetter:
         w = self.writer
         f = slot.font
         gids = sorted(slot.used)
-        sub, mapping = ttf.subset(f, gids)
+        sub, mapping = ttf.subset(f, {g for g in gids if g < f.num_glyphs} | {g for g, _advance in f.extra})
+        mapping |= {code: mapping[g] for (g, _advance), code in f.extra.items()}
         file_ref = w.stream(sub, {"Length1": len(sub)})
         scale = 1000.0 / f.units
         max_cid = max(gids) if gids else 0

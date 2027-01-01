@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..errors import BookportError
 
@@ -35,7 +36,11 @@ class Font:
     name: str = "Font"
     embeddable: bool = True
     _width_cache: dict = field(default_factory=dict)
+    _sets: dict[str, bool] = field(default_factory=dict)
     _kerning: Kerning | None = None  # read the first time it's needed
+    shaper: Any = None  # the same font in typeport, for words that need shaping (scripts.py), and those words
+    words: dict = field(default_factory=dict)
+    extra: dict[tuple[int, int], int] = field(default_factory=dict)  # (glyph, advance) -> code
 
     def table(self, tag: str) -> bytes:
         off, length = self.tables[tag]
@@ -47,7 +52,25 @@ class Font:
     def has(self, ch: str) -> bool:
         return ord(ch) in self.cmap
 
+    def sets(self, word: str) -> bool:
+        """Whether the font has every character of a word; the answer is kept, as books repeat their words."""
+        found = self._sets.get(word)
+        if found is None:
+            found = self._sets[word] = all(ord(ch) in self.cmap for ch in word)
+        return found
+
+    def halves(self, gid: int, blank: int) -> tuple[int, int]:
+        """Two codes of their own, past the font's glyphs, for a ligature of two letters: the first draws it and takes the left
+        half of its room, the second draws nothing (``blank`` is the space) and takes the rest. Each can read as one letter:
+        readers put a glyph's two letters in different orders in right-to-left text."""
+        width = self.advance(gid)
+        first, second = ((gid, width // 2), (blank, width - width // 2))
+        return self.extra.setdefault(first, self.num_glyphs + len(self.extra)), \
+            self.extra.setdefault(second, self.num_glyphs + len(self.extra))
+
     def advance(self, gid: int) -> int:
+        if self.extra and gid >= self.num_glyphs:
+            return next((advance for (_glyph, advance), code in self.extra.items() if code == gid), 0)
         adv = self.advances
         return adv[gid] if gid < len(adv) else (adv[-1] if adv else self.units // 2)
 

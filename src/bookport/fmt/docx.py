@@ -99,6 +99,9 @@ class _Styles:
                 "bold": _on(s.find(w("rPr")), "b"), "italic": _on(s.find(w("rPr")), "i"),
                 "outline": _wval(s.find(w("pPr")), "outlineLvl"), "jc": _wval(s.find(w("pPr")), "jc"),
                 "mono": self._mono(s.find(w("rPr"))),
+                # a list style ("List Bullet", a house numbering style): its paragraphs are list items
+                "num": _wval(s.find(f'{w("pPr")}/{w("numPr")}'), "numId"),
+                "ilvl": _wval(s.find(f'{w("pPr")}/{w("numPr")}'), "ilvl"),
                 "bottom_border": _bottom_border(s.find(w("pPr"))),
             }
             if s.get(w("type")) == "paragraph" and s.get(w("default")) in ("1", "true"):
@@ -412,10 +415,13 @@ class _Converter:
         if level == 1 and parent is self.body_el and self.size > 20000 or page_break and self.size > 20000:
             self.new_doc()
             parent = self.body_el
-        if num is not None and not level:
-            num_id = _wval(num, "numId")
-            ilvl = int(_wval(num, "ilvl") or 0)
-            if num_id and num_id != "0":
+        # numbering on the paragraph, else from its style (a numId of 0 on the paragraph turns the style's off)
+        num_id = _wval(num, "numId") if num is not None else None
+        if num_id is None:
+            num_id = self.styles.prop(sid, "num")
+        if num_id and not level:
+            ilvl = markup.whole(_wval(num, "ilvl") or self.styles.prop(sid, "ilvl") or "0") or 0
+            if num_id != "0":
                 container = self.list_item(num_id, ilvl, parent)
                 el = ET.SubElement(container, "li")
                 if _on(ppr, "bidi"):
@@ -438,8 +444,11 @@ class _Converter:
                 el.set("class", "subtitle")
         jc = _wval(ppr, "jc") or self.styles.prop(sid, "jc")
         style = []
-        if jc in ("center", "right", "both", "distribute", "end"):
-            style.append(f"text-align: {'justify' if jc in ('both', 'distribute') else 'right' if jc == 'end' else jc}")
+        rtl = _on(ppr, "bidi")
+        if jc in ("center", "both", "distribute"):
+            style.append(f"text-align: {'center' if jc == 'center' else 'justify'}")
+        elif jc in ("right", "end"):  # the side a line ends at: the left one in a right-to-left paragraph
+            style.append(f"text-align: {'left' if rtl else 'right'}")
         ind = ppr.find(w("ind")) if ppr is not None else None
         if ind is not None:
             left = ind.get(w("left")) or ind.get(w("start"))
@@ -453,7 +462,7 @@ class _Converter:
                 style.append(f"text-indent: -{markup.whole(hang) / 20:g}pt")
         if style:
             el.set("style", "; ".join(style))
-        if _on(ppr, "bidi"):
+        if rtl:
             el.set("dir", "rtl")  # a right-to-left paragraph, as Word marks it
         self.runs(p, el, sid)
         if self.boxes:
@@ -551,8 +560,8 @@ class _Converter:
             col = max(markup.whole(_wval(tr.find(w("trPr")), "gridBefore")) or 0, 0)
             for tc in tr.findall(w("tc")):
                 tcpr = tc.find(w("tcPr"))
+                span = max(1, markup.whole(_wval(tcpr, "gridSpan")) or 1)
                 vmerge = tcpr.find(w("vMerge")) if tcpr is not None else None
-                span = max(markup.whole(_wval(tcpr, "gridSpan")) or 1, 1)
                 at, col = col, col + span
                 if vmerge is not None and vmerge.get(w("val")) != "restart" and at in merging:
                     # the next row of a cell merged down: the cell above grows, and takes this place
@@ -1051,7 +1060,8 @@ class _DocxWriter:
         if b.kind == "image":
             align = "center"
         if b.direction == "rtl":
-            ppr.append("<w:bidi/>")  # the paragraph runs right to left: Word sets it flush right
+            ppr.append("<w:bidi/>")  # the paragraph runs right to left: Word sets it flush right, and takes jc's
+            align = {"left": "right", "right": None}.get(b.align, align)  # "right" for the side a line ends at
         if align:
             ppr.append(f'<w:jc w:val="{align}"/>')
         left = b.margin_left * 240 if b.margin_left else 0

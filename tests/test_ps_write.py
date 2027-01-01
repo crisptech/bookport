@@ -27,8 +27,7 @@ Image = pytest.importorskip("PIL.Image")
 
 
 def _gs():
-    for c in (os.environ.get("BOOKPORT_GS"), shutil.which("gswin64c"), shutil.which("gs"),
-              Path(os.environ.get("LOCALAPPDATA", "")) / "ConvertAll" / "engines" / "ghostscript" / "bin" / "gswin64c.exe"):
+    for c in (os.environ.get("BOOKPORT_GS"), shutil.which("gswin64c"), shutil.which("gs")):
         if c and Path(c).is_file():
             return str(c)
     return None

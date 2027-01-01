@@ -254,7 +254,7 @@ def test_reads_text_boxes(tmp_path):
 
 @pytest.mark.skipif(SOFFICE is None, reason="LibreOffice isn't installed")
 def test_libreoffice_pdf_import(tmp_path):
-    """A two-page PDF opened by LibreOffice and saved as DOCX (ConvertAll's PDF -> markup route) keeps its text."""
+    """A two-page PDF opened by LibreOffice and saved as DOCX (Latheport's PDF -> markup route) keeps its text."""
     book = bookport.Book()
     book.metadata.title = "Two pages"
     for n in (1, 2):

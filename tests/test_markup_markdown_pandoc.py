@@ -1,9 +1,13 @@
 """Pandoc's Markdown in the Markdown reader and writer, and Pandoc-style footnotes in the HTML reader."""
 
+import re
 import time
+
+import pytest
 
 import bookport
 from bookport import markup
+from bookport.book import resolve
 from bookport.fmt import html as html_fmt
 from bookport.fmt import markdown
 
@@ -157,3 +161,56 @@ def test_markdown_inside_html_blocks_and_escaped_space():
     out = markdown.to_html("<table>\n<tr>\n<td>\nThis is *emphasized*\n</td>\n</tr>\n</table>\n\na^hello\\ there^ x")
     assert "<td>\nThis is <em>emphasized</em>\n</td>" in out
     assert "a<sup>hello\xa0there</sup> x" in out
+
+
+def _links_and_places(text):
+    """{link's text: the heading or element it goes to} of a book made from Markdown."""
+    book = markdown.book_from_markdown(text)
+    out = {}
+    for href in book.spine:
+        for a in book.tree(href).iter("a"):
+            doc, _, ident = a.get("href", "").partition("#")
+            if not ident:
+                continue
+            where = resolve(href, doc)
+            found = [el for el in book.tree(where).iter() if el.get("id") == ident or el.get("name") == ident]
+            out["".join(a.itertext())] = (where, "".join(found[0].itertext())) if found else None
+    return book, out
+
+
+@pytest.mark.parametrize(("heading", "link"), [
+    ("Second part", "second-part"), ("What's new in 2.0?", "whats-new-in-20"), ("What's new in 2.0?", "whats-new-in-2.0"),
+    ("1. First steps", "1-first-steps"), ("1. First steps", "first-steps"), ("`code` and *more*", "code-and-more"),
+    ("Größe", "größe"), ("Größe", "gr%C3%B6%C3%9Fe"), ("Second part", "Second-Part")])
+def test_a_link_to_a_heading_goes_to_it(heading, link):
+    """Named as GitHub names headings, and as Pandoc does."""
+    _book, found = _links_and_places(f"# Top\n\n[go](#{link})\n\n## {heading}\n\ntext\n")
+    assert found["go"][1].replace("\u2019", "'") == re.sub("[`*]", "", heading)
+
+
+def test_headings_with_the_same_words_are_counted():
+    text = "[one](#setup) [two](#setup-1) [none](#setup-2)\n\n# A\n\n## Setup\n\nx\n\n# B\n\n## Setup\n\ny\n"
+    book, found = _links_and_places(text)
+    ids = [el.get("id") for el in book.tree(book.spine[0]).iter("h2")]
+    assert ids == ["setup", "setup-1"] and found["one"] and found["two"] and found["none"] is None
+
+
+def test_a_heading_with_its_own_address_keeps_it():
+    book, found = _links_and_places("[a](#mine) [b](#second-part)\n\n## Second part {#mine}\n")
+    assert found["a"] == found["b"] == ("text/part0001.xhtml", "Second part")
+    assert [el.get("id") for el in book.tree(book.spine[0]).iter("h2")] == ["mine"]
+
+
+def test_a_link_to_another_chapter_goes_there():
+    filler = "word " * 3000
+    book, found = _links_and_places(f"# One\n\n[later](#three) [own](#place)\n\n{filler}\n\n# Two\n\n{filler}\n\n# Three\n\n"
+                                    f"[back](#one)\n\n<a id=\"place\"></a>here\n")
+    assert len(book.spine) == 3
+    assert found["later"] == (book.spine[2], "Three") and found["back"] == (book.spine[0], "One")
+    assert found["own"][0] == book.spine[2]
+
+
+def test_a_heading_nothing_links_to_gets_no_address():
+    book, _found = _links_and_places("# Top\n\n[go](#two)\n\n## One\n\n## Two\n")
+    ids = [el.get("id") for el in book.tree(book.spine[0]).iter("h2")]  # (the contents list names some itself: toc3)
+    assert ids[1] == "two" and ids[0] != "one"

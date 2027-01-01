@@ -7,7 +7,7 @@ procedures and tiling patterns are written once, in the setup. Images are ASCII8
 JPEG and fax data pass through, everything else is Flate-compressed samples.
 
 PostScript has no transparency. A page that uses it is drawn as a picture by ``flatten`` when the caller
-gives one (ConvertAll renders with PDFium), else drawn opaque with a note.
+gives one (Latheport renders with PDFium), else drawn opaque with a note.
 """
 
 from __future__ import annotations

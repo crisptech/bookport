@@ -11,7 +11,7 @@ equations, words) and the counts compared.
 bookport, then Pandoc reads that back: what Pandoc finds in our output is compared with what
 Pandoc finds in the original, so the output is checked by the program it replaces.
 
-Times: Pandoc's are for the pandoc process (start-up included: that is what ConvertAll paid, twice
+Times: Pandoc's are for the pandoc process (start-up included: that is what Latheport paid, twice
 per conversion); bookport's are in-process, best of 3. Pandoc must be on PATH (it is only ever a
 yardstick here; bookport never runs it)."""
 
@@ -188,7 +188,7 @@ def main() -> None:
                 theirs, t_p = pandoc_html(path, a.fmt)
                 ours, t_o = ours_html(path, a.fmt)
                 ref, got = count(theirs), count(ours)
-                # ConvertAll ran pandoc twice (to its JSON form, then on): the second start-up counts too
+                # Latheport ran pandoc twice (to its JSON form, then on): the second start-up counts too
                 _, t_p2 = pandoc(["-f", "html", "-t", "html"], theirs.encode())
                 t_p += t_p2
             else:

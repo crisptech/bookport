@@ -1,9 +1,10 @@
 """Rich Text Format (RTF 1.9.1): read and write.
 
 Reading handles code pages per font charset and Unicode escapes, character and paragraph
-formatting, heading styles (by stylesheet name or outline level), tables, PNG/JPEG pictures,
-HYPERLINK fields, bookmarks, footnotes and the info group. Writing produces RTF that Word,
-WordPad and LibreOffice open, with heading styles, links, bookmarks, tables and pictures.
+formatting, heading styles (by stylesheet name or outline level), lists, tables with merged cells,
+PNG/JPEG pictures, HYPERLINK fields, bookmarks, footnotes and the info group. Writing produces RTF
+that Word, WordPad and LibreOffice open, with heading styles, lists, links, bookmarks, footnotes,
+tables with merged cells and pictures.
 """
 
 from __future__ import annotations
@@ -632,6 +633,17 @@ class _Parser:
         self.table_rows, self.row_merges = [], []
 
 
+def _columns(merges) -> dict[int, int]:
+    """A table's grid: each cell's right edge (\\cellx, in twips) -> the number of grid columns up to it. Edges
+    within 30 twips of each other are one column line (rows rarely line up to the twip)."""
+    edges = sorted({edge for row in merges for _words, edge in row})
+    lines: list[int] = []
+    for x in edges:
+        if not lines or x - lines[-1] > 30:
+            lines.append(x)
+    return {x: min(range(len(lines)), key=lambda i: abs(lines[i] - x)) + 1 for x in edges}
+
+
 _MERGE_WORDS = {"clmgf", "clmrg", "clvmgf", "clvmrg"}
 _OTHER_BORDER_SIDES = frozenset({
     "brdrt", "brdrl", "brdrr", "brdrbar", "brdrbtw", "box",
@@ -839,29 +851,39 @@ def _emit(book: Book, p: _Parser) -> None:
             if not inside:
                 lists.clear()
             table = ET.SubElement(lists[-1]["item"] if inside else body, "table")
-            above: dict[int, ET.Element] = {}  # right edge -> the cell that a \clvmrg below it extends
+            columns = _columns(para["merges"])
+            above: dict[int, ET.Element] = {}  # grid column a cell merged down ends at -> that cell
             for row, merges in zip(para["table"], para["merges"]):
                 tr = ET.SubElement(table, "tr")
                 if len(merges) != len(row):  # the row's cells don't match its definition: no merges
-                    merges = [(set(), k) for k in range(len(row))]
-                td = None
-                for cell, (merge, col) in zip(row, merges):
+                    merges = [(set(), None)] * len(row)
+                td, left, grown = None, 0, None
+                for cell, (merge, edge) in zip(row, merges):
+                    right = columns.get(edge, left + 1)
+                    span, left = max(1, right - left), right
                     if "clmrg" in merge and td is not None:  # the rest of a cell merged across
                         if "clvmrg" not in merge:
-                            td.set("colspan", str(int(td.get("colspan", "1")) + 1))
-                            above.pop(col, None)
+                            td.set("colspan", str(int(td.get("colspan", "1")) + span))
+                            if any(el is td for el in above.values()):
+                                above[right] = td  # a row below may define it as one wide cell
+                            else:
+                                above.pop(right, None)
                         cell_into(td, cell, merged=True)
                         continue
-                    if "clvmrg" in merge and col in above:  # the rest of a cell merged down
-                        td = above[col]
-                        td.set("rowspan", str(int(td.get("rowspan", "1")) + 1))
+                    if "clvmrg" in merge and right in above:  # the rest of a cell merged down
+                        td = above[right]
+                        if td is not grown:  # (once per row, however many cells of it the row defines)
+                            td.set("rowspan", str(int(td.get("rowspan", "1")) + 1))
+                            grown = td
                         cell_into(td, cell, merged=True)
                         continue
                     td = ET.SubElement(tr, "td")
+                    if span > 1:
+                        td.set("colspan", str(span))
                     if "clvmgf" in merge:
-                        above[col] = td
+                        above[right] = td
                     else:
-                        above.pop(col, None)
+                        above.pop(right, None)
                     cell_into(td, cell)
             continue
         props = para["props"]
@@ -969,10 +991,13 @@ def _esc(text: str) -> str:
 
 def to_rtf(book: Book) -> str:
     from .. import clean
-    from ..flow import book_blocks, marker_for
+    from ..flow import book_blocks, document_blocks, marker_for
+    from .docx import _take_notes
     b = book.copy()
     clean.clean_book(b)
+    notes = _take_notes(b)  # footnotes go where they are called, as RTF footnotes
     blocks = book_blocks(b)
+    in_note = [False]
     targets = {r.href for bl in blocks for r in bl.runs if r.href and not is_external(r.href)}
     bms: dict[str, str] = {}
 
@@ -989,7 +1014,7 @@ def to_rtf(book: Book) -> str:
     sizes = {1: 40, 2: 32, 3: 28, 4: 26, 5: 24, 6: 24}
     for n in range(1, 7):
         out.append(rf"{{\s{n}\sbasedon0\snext0\outlinelevel{n - 1}\keepn\sb240\sa120\b\fs{sizes[n]} heading {n};}}")
-    out.append(r"{\s7\sbasedon0\li720\ri720\i Quote;}{\s8\sbasedon0\f2\fs20 Code;}}")
+    out.append(r"{\s7\sbasedon0\li720\ri720\i Quote;}{\s8\sbasedon0\f2\fs20 Code;}{\s9\sbasedon0\fs20 footnote text;}}")
     # One list definition per list in the book (RTF 1.9.1 \listtable); Word and LibreOffice then show the
     # items as a list, and bookport reads its own output back as a list. Every list defines all nine
     # levels, since a nested list is a list of its own whose items sit at its nesting level; each level
@@ -1000,7 +1025,12 @@ def to_rtf(book: Book) -> str:
     # an item with its own value (<li value>), a start below 1, letters past z (LibreOffice shows "aa., bb."),
     # a format \levelnfc has no code for (decimal-leading-zero), or a tenth level (RTF has nine).
     items: dict[int, list] = {}
+    everything = []  # the blocks, and the paragraphs of the cells that hold lists
     for bl in blocks:
+        everything.append(bl)
+        if bl.kind == "table":
+            everything += [x for row in bl.rows for c in row for x in c.blocks]
+    for bl in everything:
         if bl.marker and bl.list_key:
             items.setdefault(bl.list_key, []).append(bl)
     as_text = set()
@@ -1015,7 +1045,7 @@ def to_rtf(book: Book) -> str:
                     or (letters and numbers[-1] > 26)
                     or any(bl.marker != marker_for(first.list_type, n) for bl, n in zip(its, numbers))):
                 as_text.add(key)
-    for bl in blocks:
+    for bl in everything:
         if bl.marker and bl.list_key and bl.list_key not in list_ids and bl.list_key not in as_text:
             ls = len(list_ids) + 1
             list_ids[bl.list_key] = ls
@@ -1035,8 +1065,8 @@ def to_rtf(book: Book) -> str:
                               rf"\fi-360\li{720 * (k + 1)}}}")
             table.append(rf"{{\list\listtemplateid{ls}{''.join(levels)}\listid{ls}}}")
             overrides.append(rf"{{\listoverride\listid{ls}\listoverridecount0\ls{ls}}}")
-        out.append(r"{\listtable" + "".join(table) + "}")
-        out.append(r"{\listoverridetable" + "".join(overrides) + "}")
+        out.append(r"{\*\listtable" + "".join(table) + "}")
+        out.append(r"{\*\listoverridetable" + "".join(overrides) + "}")
     info = [rf"{{\title {_esc(md.title)}}}"]
     if md.authors:
         info.append(rf"{{\author {_esc('; '.join(md.authors))}}}")
@@ -1054,12 +1084,51 @@ def to_rtf(book: Book) -> str:
             "zh": 2052, "ko": 1042}.get((md.language or "en").split("-")[0], 1033)
     out.append(rf"\deflang{lang}\paperw12240\paperh15840\margl1440\margr1440\margt1440\margb1440\widowctrl")
 
+    def note_rtf(key):
+        """A footnote where it is called: the mark, then the note's own paragraphs."""
+        if key not in notes or in_note[0]:
+            return ""
+        in_note[0] = True
+        try:
+            root, body = markup.new_document()
+            aside = notes[key]
+            body.text = aside.text
+            for c in list(aside):
+                body.append(c)
+            paras = []
+            for nb in document_blocks(b, key.split("#", 1)[0], root):
+                if nb.kind in ("table", "hr"):
+                    continue
+                text = runs_rtf(nb.runs) if nb.kind != "image" else _pict(b, nb.image, nb.alt)
+                if text:
+                    paras.append(text)
+        finally:
+            in_note[0] = False
+        return (r"{\super\chftn}{\footnote\pard\plain\s9\fs20 {\super\chftn} "
+                + r"\par\pard\plain\s9\fs20 ".join(paras) + "}")
+
     def runs_rtf(runs):
         parts = []
+        link = [None, []]  # the link being written and its pieces: runs in a row with one target are one link
+
+        def end_link():
+            if link[0] is not None:
+                href = link[0]
+                inst = f'HYPERLINK "{href}"' if is_external(href) else f'HYPERLINK \\\\l "{bm(href)}"'
+                parts.append(rf"{{\field{{\*\fldinst {{{_esc(inst)}}}}}{{\fldrslt {{\ul\cf2 {''.join(link[1])}}}}}}}")
+            link[0], link[1] = None, []
+
         for r in runs:
+            href = r.href if r.href and (is_external(r.href) or r.href in targets) and r.text and not (
+                r.note or r.image) else None
+            if href != link[0] or (href and r.anchors and any(a in targets for a in r.anchors)):
+                end_link()
             for a in r.anchors:
                 if a in targets:
                     parts.append(rf"{{\*\bkmkstart {bm(a)}}}{{\*\bkmkend {bm(a)}}}")
+            if r.note:
+                parts.append(note_rtf(r.note))
+                continue
             if r.image:
                 parts.append(_pict(b, r.image))
                 continue
@@ -1085,11 +1154,32 @@ def to_rtf(book: Book) -> str:
             if r.size and abs(r.size - 1) > 0.1 and not (r.sup or r.sub):
                 fmt += rf"\fs{max(8, min(144, round(24 * r.size)))}"
             text = "{" + fmt + (" " if fmt else "") + _esc(r.text) + "}"
-            if r.href and (is_external(r.href) or r.href in targets):
-                inst = f'HYPERLINK "{r.href}"' if is_external(r.href) else f'HYPERLINK \\\\l "{bm(r.href)}"'
-                text = rf"{{\field{{\*\fldinst {{{_esc(inst)}}}}}{{\fldrslt {{\ul\cf2 {_esc(r.text)}}}}}}}"
+            if href:
+                link[0] = href
+                link[1].append(text)
+                continue
             parts.append(text)
+        end_link()
         return "".join(parts)
+
+    def list_label(bl):
+        """A list item's list and level, and the label older readers show ("", "" for one written as text)."""
+        ls = list_ids.get(bl.list_key) if bl.marker and bl.list_key else None
+        if not ls:
+            return "", ""
+        return rf"\ls{ls}\ilvl{max(0, bl.depth - 1)}", rf"{{\listtext {_esc(bl.marker)}\tab}}"
+
+    def cell_rtf(c):
+        """A cell's text; a list in it stays a list: its paragraphs, each item with its list and level."""
+        on, off = ("{" + "\\b ", "}") if c.header else ("", "")
+        if not c.blocks:
+            return "\\pard\\intbl " + on + runs_rtf(c.runs) + off
+        parts = []
+        for x in c.blocks:
+            props, label = list_label(x)
+            label = label or (_esc(x.marker) + r"\tab " if x.marker else "")
+            parts.append("\\pard\\intbl" + props + " " + label + on + runs_rtf(x.runs) + off)
+        return "\\par ".join(parts)
 
     first = True
     if b.cover is not None and next((x.image for x in blocks[:3] if x.kind == "image"), None) != b.cover:
@@ -1099,14 +1189,11 @@ def to_rtf(book: Book) -> str:
         if bl.kind == "table":
             grid = _table_grid(bl.rows)
             width = 9360 // max((len(line) for line in grid), default=1)
-            bold_on, bold_off = "{" + "\\b ", "}"
             for line in grid:
                 edges = "".join(
                     merge + rf"\clbrdrt\brdrs\clbrdrl\brdrs\clbrdrb\brdrs\clbrdrr\brdrs\cellx{width * (x + 1)}"
                     for x, (_c, merge) in enumerate(line))
-                cells = "".join("\\pard\\intbl " + ((bold_on if c.header else "") + runs_rtf(c.runs)
-                                                    + (bold_off if c.header else "") if c is not None else "") + "\\cell "
-                                for c, _merge in line)
+                cells = "".join((cell_rtf(c) if c is not None else "\\pard\\intbl ") + "\\cell " for c, _merge in line)
                 out.append(r"\trowd\trgaph108" + edges + anchors + cells + r"\row")
                 anchors = ""
             out.append(r"\pard\par")
@@ -1139,9 +1226,8 @@ def to_rtf(book: Book) -> str:
             props += rf"\li{left}"
         # An item is the paragraph that carries the marker: the first one of an <li>, whether the <li>
         # holds bare text (kind "li") or paragraphs of its own (kind "p").
-        ls = list_ids.get(bl.list_key) if bl.marker and bl.list_key else None
-        if ls:
-            props += rf"\ls{ls}\ilvl{max(0, bl.depth - 1)}"
+        in_list, label = list_label(bl)
+        props += in_list
         if bl.kind == "p" and bl.indent > 0 and not bl.marker:
             props += rf"\fi{int(bl.indent * 240)}"
         if bl.kind == "hr":
@@ -1150,10 +1236,7 @@ def to_rtf(book: Book) -> str:
         if bl.kind == "image":
             content = _pict(b, bl.image, bl.alt)
         else:
-            if bl.marker and ls:
-                content = rf"{{\listtext {_esc(bl.marker)}\tab}}" + runs_rtf(bl.runs)
-            else:
-                content = (_esc(bl.marker) + r"\tab " if bl.marker else "") + runs_rtf(bl.runs)
+            content = (label or (_esc(bl.marker) + r"\tab " if bl.marker else "")) + runs_rtf(bl.runs)
         out.append(props + " " + anchors + content + r"\par")
         first = False
     out.append("}")

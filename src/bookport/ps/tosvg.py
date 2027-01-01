@@ -174,6 +174,13 @@ def paint_attrs(**paints: str | None) -> str:
     return "".join(attrs)
 
 
+def _pdf_string(raw: bytes) -> str:
+    """A PDF text string: UTF-16 with its byte order mark, else one byte a character."""
+    if raw[:2] == b"\xfe\xff":
+        return raw[2:].decode("utf-16-be", "replace")
+    return raw.decode("latin-1")
+
+
 def _rect(x0, y0, x1, y1) -> list:
     return [("m", x0, y0), ("l", x1, y0), ("l", x1, y1), ("l", x0, y1), ("h",)]
 
@@ -231,6 +238,7 @@ class _Svg:
         self.outlines: dict = {}
         self.image_ids: dict = {}
         self.paint_ids: dict = {}
+        self.marked = None  # the marked content a TJ is in: [ActualText, shown yet]
 
     def new_id(self, prefix: str) -> str:
         self.n += 1
@@ -290,6 +298,7 @@ class _Svg:
         start = (0.0, 0.0)
         clip = None
         text = None  # [Tm, line matrix, clip elements] inside BT ... ET
+        marked: list = []  # marked content open: [ActualText or None, shown yet] each
         arrays: list[list] = []
         tc = tw = 0.0
         size = 1.0
@@ -405,6 +414,17 @@ class _Svg:
                 elif op == "sh":
                     self.shfill(o[0], gs, ctx, out)
                 # text
+                elif op in ("BDC", "BMC"):
+                    actual = None
+                    for k in range(len(o) - 1):
+                        if o[k] == "ActualText" and isinstance(o[k + 1], (bytes, bytearray)):
+                            actual = _pdf_string(bytes(o[k + 1]))
+                    marked.append([actual, False])
+                elif op == "EMC":
+                    if marked:
+                        marked.pop()
+                elif op == "gs":
+                    self.ext_gstate(o[0], gs, ctx, out)
                 elif op == "BT":
                     text = [IDENTITY, IDENTITY, []]
                 elif op == "ET":
@@ -426,6 +446,7 @@ class _Svg:
                     text[0] = text[1] = mul((1, 0, 0, 1, float(o[0]), float(o[1])), text[1])
                 elif op in ("TJ", "Tj") and text is not None:
                     items = o[0] if op == "TJ" else [o[0]]
+                    self.marked = marked[-1] if marked else None
                     text[0] = self.show(items, text, gs, ctx, out, size, tc, tw)
             except (IndexError, TypeError, ValueError, ZeroDivisionError, OverflowError, KeyError):
                 continue
@@ -1165,6 +1186,8 @@ class _Svg:
         tm = text[0]
         if font is None:
             return tm
+        if getattr(font, "system", False):
+            return self._system_text(items, font, text, gs, ctx, out, size, tc)
         prog = font.prog
         two = isinstance(font, FT.CIDFont)
         mode = gs.tr
@@ -1301,6 +1324,79 @@ class _Svg:
         if mode >= 4:
             text[2].append(el + ">" + escape("".join(chars)) + "</text>")
         self.doc.note(f"Text in {base}, a standard font not in the file, is SVG text in a similar font the reader has")
+
+    def _system_text(self, items, font, text, gs: _GS, ctx: _Ctx, out: list[str], size: float, tc: float):
+        """A system TrueType font (metafile text, bookport.metafile.fonts.Embedded): SVG text in its family, each
+        glyph where the PDF puts it, or one run fitted to its width when the words are joined or right to left
+        (Arabic). The words are the marked content's ActualText when there is one, else the glyphs' text."""
+        tm = text[0]
+        tx = 0.0
+        xs, chars = [], []
+        for it in items:
+            if isinstance(it, (int, float)) and not isinstance(it, bool):
+                tx -= float(it) / 1000 * size
+                continue
+            if not isinstance(it, (bytes, bytearray)):
+                continue
+            data = bytes(it)
+            for i in range(0, len(data) - 1, 2):
+                gid = int.from_bytes(data[i:i + 2], "big")
+                xs.append(tx)
+                chars.append(font.used.get(gid, ""))
+                tx += font.advance(gid) * size + tc
+        end = mul((1.0, 0.0, 0.0, 1.0, tx, 0.0), tm)
+        mark = self.marked
+        if mark is not None and mark[0] is not None:
+            if mark[1]:
+                return end
+            mark[1] = True
+            words = mark[0]
+        else:
+            words = "".join(chars)
+        if not xs or not words.strip() or gs.tr in (3, 7):
+            return end
+        m = mul((size / 100, 0.0, 0.0, -size / 100, 0.0, 0.0), mul(tm, gs.ctm))
+        family = font.family
+        generic = "monospace" if font.font.fixed else "serif" if any(k in family.lower() for k in (
+            "times", "georgia", "serif", "song", "sun", "ming")) and "sans" not in family.lower() else "sans-serif"
+        style = (f" font-family={quoteattr(chr(39) + family.replace(chr(39), '') + chr(39) + ', ' + generic)}"
+                 ' font-size="100"' + (' font-weight="bold"' if font.bold else "")
+                 + (' font-style="italic"' if font.italic else ""))
+        k = 100 / size if size else 0.0
+        if len(words) == len(xs) and all(len(c) == 1 for c in chars) and not any(
+                "֐" <= c <= "ࣿ" or "יִ" <= c <= "﻿" for c in words):
+            pos = f' x="{" ".join(_fmt(x * k, 2) for x in xs)}"'
+        else:
+            pos = (f' x="{_fmt(xs[0] * k, 2)}" textLength="{_fmt((tx - xs[0]) * k, 2)}"'
+                   ' lengthAdjust="spacingAndGlyphs"')
+        el = f'<text xml:space="preserve" transform="{_matrix(m, 8)}"{pos} y="0"{style}'
+        attrs = self._text_paint(gs.tr, gs, ctx, m)
+        if attrs is not None:
+            out.append(el + attrs + ">" + escape(words) + "</text>")
+        if gs.tr >= 4:
+            text[2].append(el + ">" + escape(words) + "</text>")
+        return end
+
+    def ext_gstate(self, name, gs: _GS, ctx: _Ctx, out: list[str]) -> None:
+        """An ExtGState's constant opacity (ca, CA) and blend mode, as a group around what follows (to the Q)."""
+        d = self.get((ctx.res.get("ExtGState") or {}).get(name))
+        if not isinstance(d, dict):
+            return
+        style = []
+        try:
+            alpha = min(float(d.get("ca", 1.0)), float(d.get("CA", 1.0)))
+        except (TypeError, ValueError):
+            alpha = 1.0
+        if alpha < 1.0:
+            style.append(f"opacity:{_fmt(max(0.0, alpha), 3)}")
+        bm = str(d.get("BM", "Normal"))
+        css = {"Multiply": "multiply", "Screen": "screen", "Difference": "difference", "Lighten": "lighten",
+               "Darken": "darken", "Exclusion": "exclusion", "Overlay": "overlay"}.get(bm)
+        if css:
+            style.append(f"mix-blend-mode:{css}")
+        if style:
+            out.append(f'<g style="{";".join(style)}">')
+            gs.groups += 1
 
     def _type3(self, glyphs, font, tm, size, gs: _GS, ctx: _Ctx, out, mode, text) -> None:
         prog = font.prog

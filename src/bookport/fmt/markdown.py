@@ -11,11 +11,12 @@ import html
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import unquote
 
 from .. import markup, mathml
 from ..book import Book, Metadata, is_external, relative, resolve
 from ..limits import safe_path
-from ..textwriter import _split_space, is_note, is_noteref, number, table_rows
+from ..textwriter import _split_space, _without_backlinks, is_note, is_noteref, number, table_rows
 
 _EMPH_MARKS = {"em": "*", "i": "*", "cite": "*", "dfn": "*", "var": "*", "strong": "**", "b": "**", "del": "~~",
                "s": "~~", "strike": "~~"}
@@ -933,9 +934,14 @@ def _strip_tags(s):
     return re.sub(r"<[^>]+>|\x00\d+\x00", "", s)
 
 
-def to_html(text: str) -> str:
-    """Markdown to an HTML fragment."""
-    return _Parser(text).html()
+def to_html(text: str, flavour: str = "pandoc") -> str:
+    """Markdown to an HTML fragment. ``flavour="pandoc"`` (the default, used by every conversion) is this
+    module's reader; ``"gfm"`` and ``"commonmark"`` are ``bookport.fmt.gfm``'s strict readers."""
+    if flavour == "pandoc":
+        return _Parser(text).html()
+    from . import gfm
+
+    return gfm.to_html(text, flavour)
 
 
 def read(path) -> Book:
@@ -976,12 +982,65 @@ def book_from_markdown(text: str, title: str = "", base_dir: Path | None = None,
         root, body = markup.new_document(book.metadata.title)
         ET.SubElement(body, "p")
         book.add_document("text/part0001.xhtml", root)
+    _section_links(book)
     if not meta.get("title"):
         first = book.tree(book.spine[0]).find(".//h1")
         if first is not None and markup.text_of(first).strip():
             book.metadata.title = " ".join(markup.text_of(first).split())
     book.ensure_toc()
     return book
+
+
+def _section_links(book: Book) -> None:
+    """Links to a section of the same file, ``[see](#my-heading)``: the heading gets that address, as GitHub or Pandoc
+    would have named it, and a link to a place that landed in another chapter goes there. Only what is linked to is
+    named."""
+    trees = {href: book.tree(href) for href in book.spine}
+    wanted = [(href, a, unquote(a.get("href")[1:])) for href, root in trees.items() for a in root.iter("a")
+              if len(a.get("href", "")) > 1 and a.get("href").startswith("#")]
+    if not wanted:
+        return
+    from .gfm import _slug
+    places: dict[str, tuple[str, str]] = {}  # address -> (document, id)
+    headings = []
+    for href, root in trees.items():
+        for el in root.iter():
+            for name in (el.get("id"), el.get("name") if el.tag == "a" else None):
+                if name:
+                    places.setdefault(name, (href, name))
+            if el.tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                headings.append((href, el, " ".join(markup.text_of(el).split())))
+    named: dict[str, tuple] = {}
+    for rule in (_slug, _pandoc_slug):
+        seen: dict[str, int] = {}
+        for href, el, text in headings:
+            slug = rule(text)
+            count = seen[slug] = seen.get(slug, -1) + 1
+            named.setdefault(f"{slug}-{count}" if count else slug, (href, el))
+    changed = set()
+    for href, a, name in wanted:
+        if name not in places:
+            found = named.get(name) or named.get(name.lower())
+            if found is None:
+                continue
+            where, el = found
+            if not el.get("id"):
+                el.set("id", name)
+                changed.add(where)
+            places[name] = (where, el.get("id"))
+        where, ident = places[name]
+        new = "#" + ident if where == href else relative(href, f"{where}#{ident}")
+        if a.get("href") != new:
+            a.set("href", new)
+            changed.add(href)
+    for href in changed:
+        book.set_tree(href, trees[href])
+
+
+def _pandoc_slug(text: str) -> str:
+    """Pandoc's address for a heading: from its first letter on, in lower case, spaces as hyphens, _ - and . kept."""
+    text = re.sub(r"[^\w\s.-]", "", text)
+    return re.sub(r"\s+", "-", re.sub(r"^[\W\d_]+", "", text).strip()).lower() or "section"
 
 
 def _front_matter(text):
@@ -1063,6 +1122,7 @@ class _Writer:
         self.notes: dict[str, tuple[str, ET.Element]] = {}  # "doc#id" -> (doc, aside): written as [^n]
         self.note_num: dict[str, int] = {}
         self.note_texts: list[str] = []
+        self.called: set[str] = set()  # the notes some call points at
         for href, _ in book.documents():
             for el in book.tree(href).iter():
                 if el.tag == "aside" and is_note(el) and el.get("id"):
@@ -1070,6 +1130,9 @@ class _Writer:
                 if el.tag != "a":
                     continue
                 link = el.get("href", "")
+                if link and is_noteref(el):
+                    doc, _, frag = link.partition("#")
+                    self.called.add(f"{resolve(href, doc) if doc else href}#{frag}")
                 if link and not is_external(link) and not is_noteref(el):
                     t = resolve(href, link)
                     frag = link.split("#", 1)[1] if "#" in link else ""
@@ -1087,7 +1150,7 @@ class _Writer:
             self.note_texts.append("")
             saved, (self.href, aside) = self.href, self.notes[key]
             try:
-                body = self.blocks(aside, 0)
+                body = self.blocks(_without_backlinks(aside), 0)
             finally:
                 self.href = saved
             body = re.sub(r"^\s*(?:\[?\d+\]?\.?|↩︎?)\s+", "", body).replace("↩︎", "").replace("↩", "").strip()
@@ -1322,6 +1385,11 @@ def book_to_markdown(book: Book, image_dir: str = "images") -> tuple[str, dict[s
     front.append("---")
     parts.append("\n".join(front))
     for href, _ in book.documents():
+        body = book.tree(href).find("body")
+        notes = [c for c in body if is_note(c)] if body is not None else []
+        if notes and all(f"{href}#{n.get('id', '')}" in w.called for n in notes) and \
+                all(is_note(c) or c.tag in ("h1", "h2", "h3", "h4", "h5", "h6") for c in body):
+            continue  # a "Notes" page whose notes are all written as [^n]
         doc = w.document(href)
         if doc.strip():
             parts.append(doc)

@@ -23,8 +23,7 @@ from bookport.ps.files import PSFile, Stream
 from .test_pdf import needs_pymupdf, pymupdf
 
 GS = os.environ.get("BOOKPORT_GS") or next(
-    (p for p in (shutil.which("gswin64c"), shutil.which("gs"),
-                 os.path.expandvars(r"%LOCALAPPDATA%\ConvertAll\engines\ghostscript\bin\gswin64c.exe"))
+    (p for p in (shutil.which("gswin64c"), shutil.which("gs"))
      if p and Path(p).is_file()), None)
 needs_gs = pytest.mark.skipif(GS is None, reason="Ghostscript isn't installed (it's only compared against)")
 

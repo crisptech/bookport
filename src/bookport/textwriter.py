@@ -88,6 +88,7 @@ class TextWriter:
         self._writing_notes: set[int] = set()
         self.notes: dict[str, ET.Element] = {}  # "doc.xhtml#id" -> aside
         self.targets: set[str] = set()
+        self.called: set[str] = set()  # the notes some call points at ("doc.xhtml#id")
         for href, _ in book.documents():
             root = book.tree(href)
             for el in root.iter():
@@ -95,6 +96,9 @@ class TextWriter:
                     self.notes[f"{href}#{el.get('id')}"] = el
                 elif el.tag == "a":
                     link = el.get("href", "")
+                    if link and is_noteref(el):
+                        doc, _, frag = link.partition("#")
+                        self.called.add(f"{resolve(href, doc) if doc else href}#{frag}")
                     if link and not is_external(link) and not is_noteref(el):
                         t = resolve(href, link)
                         frag = link.split("#", 1)[1] if "#" in link else ""
@@ -107,6 +111,8 @@ class TextWriter:
             self.href = href
             body = self.book.tree(href).find("body")
             if body is None:
+                continue
+            if self._only_called_notes(body):  # a "Notes" page whose notes all went where they are called
                 continue
             text = self.blocks(body)
             if text.strip():
@@ -327,11 +333,18 @@ class TextWriter:
         saved, self.href = self.href, self._href_of(note)
         self._writing_notes.add(id(note))
         try:
-            body = self.blocks(note)
+            body = self.blocks(_without_backlinks(note))
         finally:
             self.href = saved
             self._writing_notes.discard(id(note))
         return self.footnote(_drop_backlink(body), note.get("id", ""))
+
+    def _only_called_notes(self, body: ET.Element) -> bool:
+        """Whether a document holds nothing but headings and notes that are all written where they are called."""
+        notes = [c for c in body if is_note(c)]
+        return bool(notes) and all(f"{self.href}#{n.get('id', '')}" in self.called for n in notes) and \
+            all(is_note(c) or c.tag in ("h1", "h2", "h3", "h4", "h5", "h6") for c in body) and \
+            not (body.text or "").strip()
 
     def _href_of(self, note: ET.Element) -> str:
         for key, n in self.notes.items():
@@ -527,6 +540,28 @@ def _split_space(s: str) -> tuple[str, str, str]:
     lead = s[: len(s) - len(s.lstrip())]
     trail = s[len(s.rstrip()):]
     return lead, core, trail
+
+
+_BACKLINK = re.compile(r"^\s*(?:\[?\d+\]?[.)]?|↩︎?)\s*$")
+
+
+def _without_backlinks(aside: ET.Element) -> ET.Element:
+    """A copy of a note without the link back to its call that readers put at its start ("1.", "[1]", "↩"): where
+    the note is written at its call, that link points nowhere."""
+    import copy
+    aside = copy.deepcopy(aside)
+    for holder in list(aside.iter()):
+        for a in list(holder):
+            if a.tag != "a" or not a.get("href") or is_noteref(a) or not _BACKLINK.match(markup.text_of(a)):
+                continue
+            idx = list(holder).index(a)
+            holder.remove(a)
+            if a.tail:
+                if idx == 0:
+                    holder.text = (holder.text or "") + a.tail.lstrip()
+                else:
+                    holder[idx - 1].tail = (holder[idx - 1].tail or "") + a.tail
+    return aside
 
 
 def _drop_backlink(text: str) -> str:

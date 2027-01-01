@@ -249,7 +249,7 @@ class _Converter:
                     align = "left" if rtl else "right"
                 elif align == "start" and rtl:
                     align = "right"
-                if align in ("center", "right", "justify") or (rtl and align == "left"):
+                if align in ("center", "left" if rtl else "right", "justify"):
                     el2.set("style", f"text-align: {align}")
                 self.inline(c, el2)
                 prev = parent[-2] if len(parent) > 1 else None
@@ -528,8 +528,9 @@ def _for_office(el: ET.Element) -> ET.Element:
     return math
 
 
-_ODT_ALIGN = {"center": "center", "right": "end", "justify": "justify"}
-_ODT_RTL_ALIGN = {"left": "end", "right": "start", "center": "center", "justify": "justify"}
+_ODT_ALIGN = {"center": "center", "right": "end", "end": "end", "justify": "justify"}
+# The side by name: LibreOffice takes "start" for the left in a right-to-left paragraph too
+_ODT_RTL_ALIGN = {"left": "left", "end": "left", "right": "right", "center": "center", "justify": "justify"}
 
 
 class _OdtWriter(TextWriter):
@@ -849,9 +850,9 @@ def _list_levels(bullet: bool) -> str:
 def _rtl_paragraph_styles() -> str:
     out = []
     for parent in ("Text_20_body", "Quotations"):
-        for align in ("", *_ODT_RTL_ALIGN.values()):
+        for align in ("", *dict.fromkeys(_ODT_RTL_ALIGN.values())):
             name = f"{parent}_{align}_rtl" if align else f"{parent}_rtl"
-            props = f' fo:text-align="{align}"' if align else ""
+            props = f' fo:text-align="{align or "right"}"'
             out.append(f'<style:style style:name="{name}" style:family="paragraph" style:parent-style-name="{parent}">'
                        f'<style:paragraph-properties style:writing-mode="rl-tb"{props}/></style:style>')
     return "".join(out)
