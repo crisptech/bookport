@@ -4,6 +4,10 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
+### Changed
+
+- The contributor guide has the setup for Linux and macOS. Contributed by [@Shichen-Ding](https://github.com/Shichen-Ding) in [#39](https://github.com/crisptech/bookport/pull/39).
+
 ### Fixed
 
 - DOCX and RTF code blocks keep their lines and indentation. Contributed by [@0xDemigod](https://github.com/0xDemigod) in [#50](https://github.com/crisptech/bookport/pull/50).
