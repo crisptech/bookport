@@ -262,6 +262,12 @@ def single_page(book: Book, inline_images: bool = True) -> ET.Element:
     head = root.find("head")
     for a in md.authors:
         ET.SubElement(head, "meta", {"name": "author", "content": a})
+    if md.publisher:
+        ET.SubElement(head, "meta", {"name": "publisher", "content": md.publisher})
+    if md.date:
+        ET.SubElement(head, "meta", {"name": "date", "content": md.date})
+    if md.subjects:
+        ET.SubElement(head, "meta", {"name": "keywords", "content": ", ".join(md.subjects)})
     if md.description:
         ET.SubElement(head, "meta", {"name": "description", "content": re.sub(r"<[^>]+>", "", md.description)})
     css_parts = []
