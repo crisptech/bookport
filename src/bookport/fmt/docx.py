@@ -76,6 +76,13 @@ def _bottom_border(ppr) -> bool | None:
 _INLINE_WRAPPERS = frozenset({"b", "i", "u", "s", "sup", "sub", "code", "span"})
 
 
+def _inline_break(target, preformatted):
+    if preformatted:
+        markup.append_text(target, "\n")
+    else:
+        ET.SubElement(target, "br")
+
+
 def _empty_para(el: ET.Element) -> bool:
     """True when a paragraph holds only whitespace (possibly inside empty formatting runs)."""
     if markup.text_of(el).strip():
@@ -600,13 +607,13 @@ class _Converter:
         base_italic = bool(self.styles.prop(sid, "italic"))
         # a page break between words of one paragraph: see run()
         self.words_before_break = self.break_pending = False
-        self._inline(p, target, sid, base_bold, base_italic, link=None)
+        self._inline(p, target, sid, base_bold, base_italic, link=None, preformatted=target.tag == "pre")
 
-    def _inline(self, el, target, sid, bold, italic, link):
+    def _inline(self, el, target, sid, bold, italic, link, preformatted):
         for c in el:
             tag = c.tag
             if tag == w("r"):
-                self.run(c, target, sid, bold, italic, link)
+                self.run(c, target, sid, bold, italic, link, preformatted)
             elif tag == w("hyperlink"):
                 rid = c.get(f"{{{R}}}id")
                 anchor = c.get(w("anchor"))
@@ -616,7 +623,7 @@ class _Converter:
                 elif anchor:
                     href = f"#bm_{_safe(anchor)}"
                 a = ET.SubElement(target, "a", {"href": href}) if href else target
-                self._inline(c, a, sid, bold, italic, link=href)
+                self._inline(c, a, sid, bold, italic, href, preformatted)
             elif tag == w("bookmarkStart"):
                 name = c.get(w("name"), "")
                 if name and not name.startswith("_GoBack"):
@@ -628,22 +635,22 @@ class _Converter:
                     m = re.search(r'HYPERLINK\s+"([^"]+)"', c.get(w("instr"), ""))
                     if m:
                         a = ET.SubElement(target, "a", {"href": m.group(1)})
-                        self._inline(c, a, sid, bold, italic, m.group(1))
+                        self._inline(c, a, sid, bold, italic, m.group(1), preformatted)
                         continue
                 if tag == f"{{{MC}}}AlternateContent":
                     alt = c.find(f"{{{MC}}}Fallback")
                     if alt is None:
                         alt = c.find(f"{{{MC}}}Choice")
                     if alt is not None:
-                        self._inline(alt, target, sid, bold, italic, link)
+                        self._inline(alt, target, sid, bold, italic, link, preformatted)
                     continue
-                self._inline(c, target, sid, bold, italic, link)
+                self._inline(c, target, sid, bold, italic, link, preformatted)
             elif tag in (f"{{{OMML}}}oMath", f"{{{OMML}}}oMathPara"):
                 target.append(mathml.from_omml(c))
             elif tag == w("del") or tag == w("moveFrom"):
                 continue
 
-    def run(self, r, target, sid, bold, italic, link):
+    def run(self, r, target, sid, bold, italic, link, preformatted):
         rpr = r.find(w("rPr"))
         rstyle = _wval(rpr, "rStyle")
         b = _on(rpr, "b")
@@ -704,7 +711,7 @@ class _Converter:
             if tag == w("t"):
                 if c.text and self.break_pending:
                     # the page break is not kept, but the words on its two sides stay apart
-                    ET.SubElement(dest, "br")
+                    _inline_break(dest, preformatted)
                     self.break_pending = False
                 self.words_before_break = self.words_before_break or bool(c.text)
                 markup.append_text(dest, c.text or "")
@@ -715,7 +722,7 @@ class _Converter:
                     # alone in its paragraph, or at either end, it leaves nothing behind
                     self.break_pending = self.words_before_break
                     continue
-                ET.SubElement(dest, "br")
+                _inline_break(dest, preformatted)
             elif tag == w("noBreakHyphen"):
                 markup.append_text(dest, "‑")
             elif tag == w("softHyphen"):
