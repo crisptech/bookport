@@ -8,6 +8,7 @@ inline ``^[...]``), definition lists, simple and grid tables, fenced divs (``:::
 from __future__ import annotations
 
 import html
+import json
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -960,7 +961,18 @@ def book_from_markdown(text: str, title: str = "", base_dir: Path | None = None,
     book = Book(Metadata(title=meta.get("title", title)))
     book.source_format = "md"
     if meta.get("author"):
-        book.metadata.authors = [a.strip() for a in re.split(r"\s*(?:,|;| and )\s*", meta["author"]) if a.strip()]
+        raw_author = meta["author"].strip()
+        if raw_author.startswith("[") and raw_author.endswith("]"):
+            try:
+                names = json.loads(raw_author)
+            except ValueError:
+                names = None
+            if isinstance(names, list) and all(isinstance(n, str) for n in names):
+                book.metadata.authors = [a.strip() for a in names if a.strip()]
+            else:
+                book.metadata.authors = [a.strip() for a in re.split(r"\s*(?:,|;| and )\s*", raw_author) if a.strip()]
+        else:
+            book.metadata.authors = [a.strip() for a in re.split(r"\s*(?:,|;| and )\s*", raw_author) if a.strip()]
     book.metadata.language = meta.get("lang", meta.get("language", "en"))
     if meta.get("date"):
         book.metadata.date = meta["date"]
@@ -1377,7 +1389,11 @@ def book_to_markdown(book: Book, image_dir: str = "images") -> tuple[str, dict[s
     md = book.metadata
     front = ["---", f"title: {_yaml(md.title)}"]
     if md.authors:
-        front.append(f"author: {_yaml(', '.join(md.authors))}")
+        if len(md.authors) > 1 or re.search(r"[,;]| and ", md.authors[0]):
+            quoted = ['"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"' for a in md.authors]
+            front.append(f"author: [{', '.join(quoted)}]")
+        else:
+            front.append(f"author: {_yaml(md.authors[0])}")
     if md.language:
         front.append(f"lang: {md.language}")
     if md.date:
