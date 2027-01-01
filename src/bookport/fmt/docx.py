@@ -292,15 +292,19 @@ def _core(z) -> Metadata:
     if root is None:
         return md
 
-    def t(ns, tag):
+    def t(ns, tag, *, multiline=False):
         el = root.find(f"{{{ns}}}{tag}")
-        return " ".join((el.text or "").split()) if el is not None and el.text else ""
+        if el is None or not el.text:
+            return ""
+        if multiline:
+            return "\n".join(" ".join(line.split()) for line in el.text.splitlines()).strip()
+        return " ".join(el.text.split())
 
     md.title = t(DC, "title")
     creator = t(DC, "creator")
     if creator:
         md.authors = [a.strip() for a in re.split(r";|\band\b", creator) if a.strip()]
-    md.description = t(DC, "description")
+    md.description = t(DC, "description", multiline=True)
     subject = t(DC, "subject")
     if subject:
         md.subjects.append(subject)

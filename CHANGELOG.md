@@ -4,8 +4,14 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
+### Changed
+
+- The contributor guide has the setup for Linux and macOS. Contributed by [@Shichen-Ding](https://github.com/Shichen-Ding) in [#39](https://github.com/crisptech/bookport/pull/39).
+
 ### Fixed
 
+- Descriptions of several lines in DOCX and ODT files keep their line breaks. Contributed by [@DushsK](https://github.com/DushsK) in [#52](https://github.com/crisptech/bookport/pull/52).
+- HTML files written keep the book's publisher, publication date and subjects. Contributed by [@Ankitkumar1141](https://github.com/Ankitkumar1141) in [#51](https://github.com/crisptech/bookport/pull/51).
 - Formats that are read under several extensions are also written under them. Contributed by [@wuqi296441342](https://github.com/wuqi296441342) in [#48](https://github.com/crisptech/bookport/pull/48).
 
 ## 2026-12-26: bookport 0.5.0, every script in PDFs, metafiles, and Markdown as GitHub shows it

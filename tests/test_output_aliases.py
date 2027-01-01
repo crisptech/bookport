@@ -11,6 +11,8 @@ PAGE = b"<html><head><title>T</title></head><body><p>text</p></body></html>"
 
 @pytest.mark.parametrize("alias", ["htm", "markdown", "latex", "xhtml", "text",
                                    "asciidoc", "asc", "mediawiki", "docbook"])
+
+
 def test_cli_writes_readable_output_aliases(tmp_path, capsys, alias):
     source = tmp_path / "in.html"
     source.write_bytes(PAGE)
