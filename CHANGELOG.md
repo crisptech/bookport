@@ -4,6 +4,10 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ## Unreleased
 
+### Changed
+
+- The contributor guide has the setup for Linux and macOS. Contributed by [@Shichen-Ding](https://github.com/Shichen-Ding) in [#39](https://github.com/crisptech/bookport/pull/39).
+
 ### Fixed
 
 - An author's name with a comma in it stays one name in Markdown, org and SNB files. Contributed by [@wuqi296441342](https://github.com/wuqi296441342) in [#49](https://github.com/crisptech/bookport/pull/49).
