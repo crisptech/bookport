@@ -720,10 +720,14 @@ def _emit(book: Book, p: _Parser) -> None:
             return 1
         return 0
 
+    # A document typed in a typewriter font from end to end is prose, not one code block after another.
+    has_prose = any(text.strip() and style and isinstance(style[0], bool) and not style[6]
+                    for para in p.paras for text, style in para.get("runs", ()))
+
     def is_code(props, runs):
         if p.styles.get(props.get("style", 0), "") in ("code", "source code", "sourcecode"):
             return True
-        return bool(runs) and all(style and isinstance(style[0], bool) and style[6] for _, style in runs)
+        return has_prose and bool(runs) and all(style and isinstance(style[0], bool) and style[6] for _, style in runs)
 
     def fill(el, runs, base="../"):
         cur_link = None

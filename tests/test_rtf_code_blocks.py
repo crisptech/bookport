@@ -29,3 +29,11 @@ def test_code_style_and_monospace_paragraphs(tmp_path):
     assert ["".join(el.itertext()) for el in body.findall("pre")] == ["first\n  styled", "one\n\ttwo"]
     assert body[2].find("code").text == "mono"
     assert body[3].find("br") is not None
+
+
+def test_a_document_typed_in_courier_is_not_code(tmp_path):
+    src = tmp_path / "in.rtf"
+    src.write_bytes(rb"{\rtf1\ansi\deff0{\fonttbl{\f0\fmodern Courier New;}}"
+                    rb"\pard\plain\f0 It was a dark night.\par\pard\plain\f0 The rain fell.\par}")
+    book = bookport.read(src)
+    assert [el.tag for el in book.tree(book.spine[0]).find("body")][:2] == ["p", "p"]
