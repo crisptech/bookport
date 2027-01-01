@@ -198,11 +198,12 @@ class _Parser:
     def parse(self):
         stack: list[_State] = []
         state = _State()
+        default_font = 0
         pending_bytes = bytearray()
         skip = 0  # characters to skip after \u
         group_dest: list = []
         dest_text: list[str] = []
-        font_entry = {"num": None, "charset": 0, "name": ""}
+        font_entry = {"num": None, "charset": 0, "name": "", "mono": False}
         pict = None
         style_entry = {"num": 0, "name": ""}
         footnote_depth = None
@@ -291,9 +292,9 @@ class _Parser:
                 if ending == "font" and font_entry["num"] is not None:
                     name = font_entry["name"].strip().rstrip(";")
                     self.fonts[font_entry["num"]] = CHARSET_CP.get(font_entry["charset"], self.codepage)
-                    if any(k in name.lower() for k in ("courier", "mono", "consolas", "lucida console")):
+                    if font_entry["mono"] or any(k in name.lower() for k in ("courier", "mono", "consolas", "lucida console")):
                         self.mono_fonts.add(font_entry["num"])
-                    font_entry = {"num": None, "charset": 0, "name": ""}
+                    font_entry = {"num": None, "charset": 0, "name": "", "mono": False}
                 elif ending == "style":
                     self.styles[style_entry["num"]] = style_entry["name"].strip().rstrip(";").lower()
                     style_entry = {"num": 0, "name": ""}
@@ -442,6 +443,8 @@ class _Parser:
                     group_dest[-1] = "font"
                 elif w == "fcharset" and n is not None:
                     font_entry["charset"] = n
+                elif w == "fmodern":
+                    font_entry["mono"] = True
                 continue
             if state.dest == "stylesheet":
                 if w == "s" and n is not None:
@@ -531,8 +534,11 @@ class _Parser:
                 if self._border_side == "b":
                     self.pprops["brdrb"] = False
                     self._rule_pending = False
+            elif w == "deff" and n is not None:
+                default_font = state.font = n
             elif w == "plain":
                 state.plain()
+                state.font = default_font
             elif w == "b":
                 state.bold = n != 0
             elif w == "i":
@@ -714,6 +720,11 @@ def _emit(book: Book, p: _Parser) -> None:
             return 1
         return 0
 
+    def is_code(props, runs):
+        if p.styles.get(props.get("style", 0), "") in ("code", "source code", "sourcecode"):
+            return True
+        return bool(runs) and all(style and isinstance(style[0], bool) and style[6] for _, style in runs)
+
     def fill(el, runs, base="../"):
         cur_link = None
         link_el = None
@@ -746,11 +757,14 @@ def _emit(book: Book, p: _Parser) -> None:
             else:
                 cur_link = None
             for flag, tag in ((bold, "b"), (italic, "i"), (underline, "u"), (strike, "s"), (sup, "sup"), (sub, "sub"),
-                              (mono, "code")):
+                              (mono and el.tag != "pre", "code")):
                 if flag:
                     target = ET.SubElement(target, tag)
             if caps:
                 target = ET.SubElement(target, "span", {"style": "font-variant: small-caps"})
+            if el.tag == "pre":
+                markup.append_text(target, text)
+                continue
             parts = text.split("\n")
             markup.append_text(target, parts[0])
             for part in parts[1:]:
@@ -915,7 +929,8 @@ def _emit(book: Book, p: _Parser) -> None:
             fill(ET.SubElement(lists[-1]["item"], "p"), para["runs"])
             continue
         lists.clear()
-        el = ET.SubElement(body, f"h{level}" if level else "p")
+        tag = f"h{level}" if level else "pre" if is_code(props, para["runs"]) else "p"
+        el = ET.SubElement(body, tag)
         if props.get("direction") == "rtl":
             el.set("dir", "rtl")
         style = []
