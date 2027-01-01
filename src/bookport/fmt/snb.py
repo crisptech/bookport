@@ -85,7 +85,7 @@ def read(path) -> Book:
         md = book.metadata
         md.title = t("name") or md.title
         if t("author"):
-            md.authors = [a.strip() for a in re.split(r"[;,]", t("author")) if a.strip()]
+            md.authors = [a.strip() for a in t("author").split(";") if a.strip()]
         lang = t("language").lower()
         md.language = {"eng": "en", "zho": "zh", "chs": "zh", "cht": "zh-TW", "fra": "fr", "deu": "de", "jpn": "ja"}.get(lang, lang)
         md.rights, md.publisher, md.description = t("rights"), t("publisher"), t("abstract")

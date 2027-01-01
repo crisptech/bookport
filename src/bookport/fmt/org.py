@@ -1424,7 +1424,11 @@ def read(path) -> Book:
     body, meta, bibs = to_body(text, path.parent, path.parent.parent, lost)
     md = Metadata(title=meta.get("title", "") or path.stem.replace("_", " "))
     if meta.get("author"):
-        md.authors = [a.strip() for a in re.split(r"\s*(?:,|;| and )\s*", meta["author"]) if a.strip()]
+        raw_author = meta["author"]
+        if ";" in raw_author:
+            md.authors = [a.strip() for a in raw_author.split(";") if a.strip()]
+        else:
+            md.authors = [a.strip() for a in re.split(r"\s*(?:,|;| and )\s*", raw_author) if a.strip()]
     if meta.get("date"):
         md.date = meta["date"]
     if meta.get("language"):
@@ -1469,7 +1473,7 @@ class OrgWriter(MarkupWriter):
         md = self.book.metadata
         head = [f"#+title: {md.title}"] if md.title else []
         if md.authors:
-            head.append(f"#+author: {', '.join(md.authors)}")
+            head.append(f"#+author: {'; '.join(md.authors)}")
         if md.date:
             head.append(f"#+date: {md.date}")
         if md.language:
