@@ -2,6 +2,12 @@
 
 Newest first. Work in progress collects under Unreleased until the next release.
 
+## Unreleased
+
+### Fixed
+
+- Formats that are read under several extensions are also written under them. Contributed by [@wuqi296441342](https://github.com/wuqi296441342) in [#48](https://github.com/crisptech/bookport/pull/48).
+
 ## 2026-12-26: bookport 0.5.0, every script in PDFs, metafiles, and Markdown as GitHub shows it
 
 ### Added
