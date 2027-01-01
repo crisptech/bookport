@@ -1389,7 +1389,7 @@ def book_to_markdown(book: Book, image_dir: str = "images") -> tuple[str, dict[s
     md = book.metadata
     front = ["---", f"title: {_yaml(md.title)}"]
     if md.authors:
-        if len(md.authors) > 1 or any(re.search(r"[,;]", a) for a in md.authors):
+        if len(md.authors) > 1 or re.search(r"[,;]| and ", md.authors[0]):
             quoted = ['"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"' for a in md.authors]
             front.append(f"author: [{', '.join(quoted)}]")
         else:

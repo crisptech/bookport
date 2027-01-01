@@ -1473,7 +1473,8 @@ class OrgWriter(MarkupWriter):
         md = self.book.metadata
         head = [f"#+title: {md.title}"] if md.title else []
         if md.authors:
-            head.append(f"#+author: {'; '.join(md.authors)}")
+            lone = len(md.authors) == 1 and re.search(r",| and ", md.authors[0])  # a name the reader would split
+            head.append(f"#+author: {'; '.join(md.authors)}{';' if lone else ''}")
         if md.date:
             head.append(f"#+date: {md.date}")
         if md.language:
