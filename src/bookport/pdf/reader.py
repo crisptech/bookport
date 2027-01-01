@@ -1100,8 +1100,7 @@ _INVERT = bytes(range(255, -1, -1))
 
 
 def _ccitt(doc: Document, xo: Stream, w: int, h: int) -> tuple[bytes, str] | None:
-    """A CCITT Group 4 picture (K < 0: how scanners store black-and-white pages) as a PNG; None for the
-    one-dimensional and mixed kinds (K >= 0), which aren't read."""
+    """A CCITT Group 3 or 4 picture as a PNG."""
     from ..djvu import mmr
     from ..images import Raster, encode_png
     r = doc.resolve
@@ -1110,9 +1109,21 @@ def _ccitt(doc: Document, xo: Stream, w: int, h: int) -> tuple[bytes, str] | Non
         parms = r(parms[-1]) if parms else None
     parms = parms if isinstance(parms, dict) else {}
     k, cols = r(parms.get("K", 0)), r(parms.get("Columns", 1728))
-    if not isinstance(k, int) or k >= 0 or not isinstance(cols, int) or cols != w:
+    if not isinstance(k, int) or not isinstance(cols, int) or cols != w:
         return None
-    rows = mmr.decode(doc.decode(xo), w, h)  # bit c set: a black pixel in column c (as the filter gives it)
+    if k < 0:
+        rows = mmr.decode(doc.decode(xo), w, h)
+    else:
+        flags = {name: r(parms.get(name, default)) for name, default in
+                 (("EndOfLine", False), ("EncodedByteAlign", False), ("EndOfBlock", True))}
+        if any(type(value) is not bool for value in flags.values()):
+            return None
+        rows = mmr.decode_group3(doc.decode(xo), w, h, k=k, end_of_line=flags["EndOfLine"],
+                                 byte_align=flags["EncodedByteAlign"], end_of_block=flags["EndOfBlock"],
+                                 rows=r(parms.get("Rows", 0)), damaged_rows=r(parms.get("DamagedRowsBeforeError", 0)))
+        if len(rows) != h:
+            raise BookportError("Damaged PDF picture: CCITT row count does not match its image")
+    # bit c set: a black pixel in column c (as the filter gives it)
     # "1" (a set bit, a black pixel) comes out as the sample 0, black; with BlackIs1 as 1, which grey shows white
     ones = bytes.maketrans(b"01", b"\xff\x00")
     if r(parms.get("BlackIs1")) is True:
