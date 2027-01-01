@@ -2,6 +2,12 @@
 
 Newest first. Work in progress collects under Unreleased until the next release.
 
+## Unreleased
+
+### Fixed
+
+- An author's name with a comma in it stays one name in Markdown, org and SNB files. Contributed by [@wuqi296441342](https://github.com/wuqi296441342) in [#49](https://github.com/crisptech/bookport/pull/49).
+
 ## 2026-12-26: bookport 0.5.0, every script in PDFs, metafiles, and Markdown as GitHub shows it
 
 ### Added
