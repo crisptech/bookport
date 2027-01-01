@@ -94,15 +94,19 @@ def _meta(z) -> Metadata:
     if meta is None:
         return md
 
-    def t(prefix, tag):
+    def t(prefix, tag, *, multiline=False):
         el = meta.find(q(prefix, tag))
-        return " ".join((el.text or "").split()) if el is not None and el.text else ""
+        if el is None or not el.text:
+            return ""
+        if multiline:
+            return "\n".join(" ".join(line.split()) for line in el.text.splitlines()).strip()
+        return " ".join(el.text.split())
 
     md.title = t("dc", "title")
     creator = t("meta", "initial-creator") or t("dc", "creator")
     if creator:
         md.authors = [a.strip() for a in creator.split(";") if a.strip()]  # bookport joins them with "; "
-    md.description = t("dc", "description")
+    md.description = t("dc", "description", multiline=True)
     if t("dc", "subject"):
         md.subjects.append(t("dc", "subject"))
     md.subjects += [" ".join((k.text or "").split()) for k in meta.findall(q("meta", "keyword")) if k.text]

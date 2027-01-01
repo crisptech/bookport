@@ -48,3 +48,16 @@ def test_plain_metadata_roundtrips_unchanged_for_docx_and_epub(tmp_path):
         out = tmp_path / f"plain.{ext}"
         _make_book(title="Plain Title").write(out)
         assert bookport.read(out).metadata.title == "Plain Title"
+
+
+@pytest.mark.parametrize("ext", ["docx", "odt"])
+def test_office_description_preserves_line_breaks(tmp_path, ext):
+    out = tmp_path / f"description.{ext}"
+    _make_book(
+        title="  Sample  title\n  continued ",
+        description=" First   line\twith words \n  \n Second\tparagraph \n Final   line ",
+    ).write(out)
+
+    metadata = bookport.read(out).metadata
+    assert metadata.description == "First line with words\n\nSecond paragraph\nFinal line"
+    assert metadata.title == "Sample title continued"
