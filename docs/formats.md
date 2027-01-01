@@ -42,7 +42,7 @@ PDF reading is bookport's own parser: cross-reference tables and streams, object
 
 Page content is interpreted into positioned text (ToUnicode maps, standard encodings with Differences, CID fonts, and for CID fonts without a ToUnicode map the embedded TrueType font's own character map), then reflowed: pages set in columns read a column at a time, lines into paragraphs by spacing and indents, larger text into headings, bold and italic kept, running headers, footers and page numbers dropped. A hyphen at the end of a line joins the two halves only if the joined word appears elsewhere in the book, so real compounds like "waistcoat-pocket" keep their hyphen.
 
-Images (JPEG as is, CCITT Group 4 scans, JPEG 2000 with Pillow installed, and others as PNG), web links around their words, and the outline (as the TOC) are kept; JBIG2 pictures are not read yet.
+Images (JPEG as is, CCITT Group 3 and 4 scans (one-dimensional and mixed Group 3 included), JPEG 2000 with Pillow installed, and others as PNG), web links around their words, and the outline (as the TOC) are kept; JBIG2 pictures are not read yet.
 
 ## Word, RTF, CHM, LIT and the rest
 

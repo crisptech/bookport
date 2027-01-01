@@ -10,11 +10,12 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ### Fixed
 
-- DOCX and RTF code blocks keep their lines and indentation. Contributed by [@0xDemigod](https://github.com/0xDemigod) in [#50](https://github.com/crisptech/bookport/pull/50).
 - Descriptions of several lines in DOCX and ODT files keep their line breaks. Contributed by [@DushsK](https://github.com/DushsK) in [#52](https://github.com/crisptech/bookport/pull/52).
 - HTML files written keep the book's publisher, publication date and subjects. Contributed by [@Ankitkumar1141](https://github.com/Ankitkumar1141) in [#51](https://github.com/crisptech/bookport/pull/51).
 - An author's name with a comma in it stays one name in Markdown, org and SNB files. Contributed by [@wuqi296441342](https://github.com/wuqi296441342) in [#49](https://github.com/crisptech/bookport/pull/49).
 - Formats that are read under several extensions are also written under them. Contributed by [@wuqi296441342](https://github.com/wuqi296441342) in [#48](https://github.com/crisptech/bookport/pull/48).
+- PDF pages scanned as one-dimensional or mixed CCITT Group 3 fax are kept; they were skipped. Contributed by [@abandon17](https://github.com/abandon17) in [#40](https://github.com/crisptech/bookport/pull/40).
+- DOCX and RTF code blocks keep their lines and indentation. Contributed by [@0xDemigod](https://github.com/0xDemigod) in [#50](https://github.com/crisptech/bookport/pull/50).
 
 ## 2026-12-26: bookport 0.5.0, every script in PDFs, metafiles, and Markdown as GitHub shows it
 
