@@ -6,7 +6,7 @@ Newest first. Work in progress collects under Unreleased until the next release.
 
 ### Fixed
 
-- DOCX and RTF readers keep code blocks on separate lines with their original indentation when converting to Markdown.
+- DOCX and RTF code blocks keep their lines and indentation. Contributed by [@0xDemigod](https://github.com/0xDemigod) in [#50](https://github.com/crisptech/bookport/pull/50).
 
 ## 2026-12-26: bookport 0.5.0, every script in PDFs, metafiles, and Markdown as GitHub shows it
 
