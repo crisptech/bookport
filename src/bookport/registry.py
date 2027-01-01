@@ -87,6 +87,21 @@ def formats() -> dict[str, dict]:
     return {ext: {"name": name, "read": r, "write": w} for ext, (_m, name, r, w) in FORMATS.items() if r or w}
 
 
+# Readable aliases of a writable format: an output named with one of these uses the main format's
+# writer while keeping the filename the caller chose. formats() still reports the alias as read-only.
+_WRITE_ALIASES = {
+    "htm": "html",
+    "xhtml": "html",
+    "text": "txt",
+    "markdown": "md",
+    "latex": "tex",
+    "asciidoc": "adoc",
+    "asc": "adoc",
+    "mediawiki": "wiki",
+    "docbook": "dbk",
+}
+
+
 def _module(name: str):
     return importlib.import_module(f"bookport.fmt.{name}")
 
@@ -358,6 +373,8 @@ def write_book(book: Book, path, fmt: str | None = None, **options) -> Path:
     fmt = (fmt or path.suffix).lower().lstrip(".")
     if path.name.lower().endswith(".fb2.zip"):
         fmt = "fbz"
+    else:
+        fmt = _WRITE_ALIASES.get(fmt, fmt)
     entry = FORMATS.get(fmt)
     if entry is None or not entry[3]:
         raise BookportError(f"bookport can't write {fmt.upper() or 'files without an extension'}")
