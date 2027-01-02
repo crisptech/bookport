@@ -706,3 +706,15 @@ def test_huge_digits_do_not_fail_org_and_typst(tmp_path):
     typ = f"#heading(level: {big})[A]\n\n#table(columns: {big})[x]\n\nkept\n"
     for ext, text in (("org", org), ("typ", typ)):
         assert "kept" in _read_text(tmp_path, ext, text).text(), ext
+
+
+def test_preformatted_indentation_in_blocks_and_text(tmp_path):
+    source = tmp_path / "code.html"
+    target = tmp_path / "code.txt"
+    expected = "    def f():\n        return 1"
+    for snippet in (expected, "    <b>def</b> f():\n        return 1"):
+        source.write_text(f"<html><head><title>T</title></head><body><pre>{snippet}</pre></body></html>")
+        block = flow.book_blocks(bookport.read(source))[0]
+        assert "".join(run.text for run in block.runs) == expected
+        bookport.convert(source, target)
+        assert target.read_text(encoding="utf-8-sig") == expected + "\n"

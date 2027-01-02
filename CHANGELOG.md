@@ -16,6 +16,7 @@ Newest first. Work in progress collects under Unreleased until the next release.
 - Formats that are read under several extensions are also written under them. Contributed by [@wuqi296441342](https://github.com/wuqi296441342) in [#48](https://github.com/crisptech/bookport/pull/48).
 - PDF pages scanned as one-dimensional or mixed CCITT Group 3 fax are kept; they were skipped. Contributed by [@abandon17](https://github.com/abandon17) in [#40](https://github.com/crisptech/bookport/pull/40).
 - DOCX and RTF code blocks keep their lines and indentation. Contributed by [@0xDemigod](https://github.com/0xDemigod) in [#50](https://github.com/crisptech/bookport/pull/50).
+- The first line of a preformatted block keeps its indentation in the formats written from its text. Contributed by [@pxlxn](https://github.com/pxlxn) in [#54](https://github.com/crisptech/bookport/pull/54).
 
 ## 2026-12-26: bookport 0.5.0, every script in PDFs, metafiles, and Markdown as GitHub shows it
 
