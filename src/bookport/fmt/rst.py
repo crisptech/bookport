@@ -2046,7 +2046,9 @@ def read(path) -> Book:
     body, meta = to_body(text, path.parent, path.parent.parent, lost)
     md = Metadata(title=meta.get("title", "") or path.stem.replace("_", " "))
     if meta.get("author") or meta.get("authors"):
-        md.authors = [a.strip() for a in re.split(r"\s*[;,]\s*|\s+and\s+", meta.get("author") or meta["authors"]) if a.strip()]
+        names = meta.get("author") or meta["authors"]
+        # with a semicolon, commas belong to the names ("Lee, Ann; Smith, Ben"), as docutils has it
+        md.authors = [a.strip() for a in re.split(r";" if ";" in names else r"\s*,\s*|\s+and\s+", names) if a.strip()]
     if meta.get("date"):
         md.date = meta["date"]
     return build_book(body, md.title, "rst", path.parent, path.parent.parent, lost, md)
@@ -2137,6 +2139,48 @@ class RstWriter(MarkupWriter):
         self._deferred: list[str] = []
         self.note_bodies: list[tuple[str, str]] = []
         self.subst: list[tuple[str, str, str, str]] = []  # name, src, alt, target
+        self.opening: ET.Element | None = None  # the heading at the start that is the book's title
+        self.said: ET.Element | None = None  # the field list after it that the metadata was read from
+
+    def _find_opening(self) -> None:
+        bodies = [self.book.tree(href).find("body") for href, _ in self.book.documents()]
+        bodies = [b for b in bodies if b is not None]
+        el_ = bodies[0] if bodies else None
+        up = None
+        while el_ is not None and el_.tag in ("body", "div", "section", "article", "header"):
+            up, el_ = el_, None if (el_.text or "").strip() else next((c for c in el_ if isinstance(c.tag, str)), None)
+        if el_ is None or up is None:
+            return
+        after = el_
+        if el_.tag == "h1" and " ".join(markup.text_of(el_).split()) == " ".join(self.book.metadata.title.split()) \
+                and sum(1 for b in bodies for _ in b.iter("h1")) == 1:
+            self.opening = el_
+            after = next((c for c in list(up)[list(up).index(el_) + 1:] if isinstance(c.tag, str)), None)
+        if after is not None and after.tag == "dl" and "field-list" in after.get("class", "").split():
+            self.said = after
+
+    def preamble(self) -> str:
+        self._find_opening()
+        # a book that begins with its title as the only chapter heading has the title there
+        return "" if self.opening is not None else self.title_page(self.escape(" ".join(self.book.metadata.title.split())))
+
+    def title_page(self, title: str) -> str:
+        md = self.book.metadata
+        parts = []
+        if title:
+            rule = "=" * max(text_width(title), 4)
+            parts.append(f"{rule}\n{title}\n{rule}")
+        fields = []
+        authors = [" ".join(a.split()) for a in md.authors if a.strip()]
+        if authors:
+            lone = len(authors) == 1 and re.search(r",| and ", authors[0])  # one name the reader would split
+            label = "Author" if len(authors) == 1 and not lone else "Authors"
+            fields.append(f":{label}: {self.escape('; '.join(authors))}{';' if lone else ''}")
+        if md.date:
+            fields.append(":Date: " + self.escape(" ".join(md.date.split())))
+        if fields:
+            parts.append("\n".join(fields))
+        return "\n\n".join(parts)
 
     # inline markup can't nest in reStructuredText: inside one, the rest is plain text
     def inline(self, el_: ET.Element) -> str:
@@ -2230,8 +2274,20 @@ class RstWriter(MarkupWriter):
     def block(self, el_: ET.Element) -> str:
         cls = el_.get("class", "").split()
         anchor = self.anchor_key(el_)
+        if el_ is self.opening:
+            title = self._markers(" ".join(self.inlines(el_).split())).replace(_BR, " ").strip()
+            return self._anchor(anchor) + self.title_page(title) + self._subst_defs()
         prefix = self._anchor(anchor) if anchor and el_.tag not in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "figure") \
             else ""
+        if el_ is self.said:
+            md, rest, skip = self.book.metadata, el("dl"), False
+            for c in el_:
+                if c.tag == "dt":
+                    name = _norm(markup.text_of(c))
+                    skip = name in ("author", "authors") and bool(md.authors) or name == "date" and bool(md.date)
+                if not skip:
+                    rest.append(c)
+            return prefix + super().block(rest) if len(rest) else prefix
         if el_.tag == "div" and "admonition" in cls:
             kind = next((c for c in cls if c in _ADMONITIONS and c not in ("impl-detail", "seealso", "todo")), None)
             title = el_.find("p")
