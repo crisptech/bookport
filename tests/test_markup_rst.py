@@ -233,6 +233,23 @@ def test_reads_back_what_it_writes(tmp_path):
         assert _count(again, tag) == _count(book, tag), tag
 
 
+@pytest.mark.parametrize("authors", [["Ann Lee"], ["Ann Lee", "Ben Smith"]])
+def test_writer_metadata_roundtrip(tmp_path, authors):
+    book = _read(tmp_path, "One\n====\n\ntext")
+    book.metadata.title = "My *Book*"
+    book.metadata.authors = authors
+    book.metadata.date = "2020-01-02"
+    out = tmp_path / "out.rst"
+    book.write(out)
+    field = "Author" if len(authors) == 1 else "Authors"
+    assert f":{field}: " in out.read_text(encoding="utf-8")
+    again = bookport.read(out)
+    assert again.metadata.title == book.metadata.title
+    assert again.metadata.authors == authors
+    assert again.metadata.date == book.metadata.date
+    assert [markup.text_of(h) for h in _body(again).iter("h2")] == ["One"]
+
+
 def test_writer_escapes_and_spaces_around_markup(tmp_path):
     b = bookport.Book(bookport.Metadata(title="T"))
     root, body = markup.new_document("T")

@@ -2138,6 +2138,24 @@ class RstWriter(MarkupWriter):
         self.note_bodies: list[tuple[str, str]] = []
         self.subst: list[tuple[str, str, str, str]] = []  # name, src, alt, target
 
+    def preamble(self) -> str:
+        md = self.book.metadata
+        title = self.escape(" ".join(md.title.split()))
+        parts = []
+        if title:
+            rule = "=" * max(text_width(title), 4)
+            parts.append(f"{rule}\n{title}\n{rule}")
+        fields = []
+        authors = [" ".join(a.split()) for a in md.authors if a.strip()]
+        if authors:
+            label = "Author" if len(authors) == 1 else "Authors"
+            fields.append(f":{label}: {self.escape('; '.join(authors))}")
+        if md.date:
+            fields.append(":Date: " + self.escape(" ".join(md.date.split())))
+        if fields:
+            parts.append("\n".join(fields))
+        return "\n\n".join(parts)
+
     # inline markup can't nest in reStructuredText: inside one, the rest is plain text
     def inline(self, el_: ET.Element) -> str:
         tag = el_.tag if isinstance(el_.tag, str) else ""
