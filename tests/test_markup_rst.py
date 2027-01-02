@@ -233,7 +233,7 @@ def test_reads_back_what_it_writes(tmp_path):
         assert _count(again, tag) == _count(book, tag), tag
 
 
-@pytest.mark.parametrize("authors", [["Ann Lee"], ["Ann Lee", "Ben Smith"]])
+@pytest.mark.parametrize("authors", [["Ann Lee"], ["Ann Lee", "Ben Smith"], ["Lee, Ann"], ["Lee, Ann", "Cook and Sons"]])
 def test_writer_metadata_roundtrip(tmp_path, authors):
     book = _read(tmp_path, "One\n====\n\ntext")
     book.metadata.title = "My *Book*"
@@ -241,13 +241,36 @@ def test_writer_metadata_roundtrip(tmp_path, authors):
     book.metadata.date = "2020-01-02"
     out = tmp_path / "out.rst"
     book.write(out)
-    field = "Author" if len(authors) == 1 else "Authors"
+    field = "Author" if authors == ["Ann Lee"] else "Authors"
     assert f":{field}: " in out.read_text(encoding="utf-8")
     again = bookport.read(out)
     assert again.metadata.title == book.metadata.title
     assert again.metadata.authors == authors
     assert again.metadata.date == book.metadata.date
     assert [markup.text_of(h) for h in _body(again).iter("h2")] == ["One"]
+
+
+def test_writer_gives_the_title_and_authors_once(tmp_path):
+    (tmp_path / "in.md").write_text("# My *Project*\n\nIntro.\n\n## Install\n\ntext\n", encoding="utf-8")
+    out = tmp_path / "out.rst"
+    bookport.convert(tmp_path / "in.md", out)
+    first = out.read_text(encoding="utf-8-sig")
+    assert first == "==========\nMy *Project*\n==========\n\nIntro.\n\nInstall\n-------\n\ntext\n".replace("=" * 10, "=" * 12)
+    book = _read(tmp_path, "Title\n=====\n\n:Author: Ann Lee\n:Version: 2\n\nSec\n---\n\ntext\n")
+    for _ in range(2):  # what is written doesn't grow when it is read and written again
+        book.write(out)
+        text = out.read_text(encoding="utf-8-sig")
+        assert text.count("Title") == text.count("Author") == text.count("Ann Lee") == text.count("Version") == 1
+        book = bookport.read(out)
+    assert book.metadata.title == "Title" and book.metadata.authors == ["Ann Lee"]
+
+
+def test_writer_keeps_a_first_chapter_named_like_the_book(tmp_path):
+    book = _read(tmp_path, "One\n===\n\na\n\nTwo\n===\n\nb\n")
+    book.metadata.title = "One"
+    book.write(tmp_path / "out.rst")
+    again = bookport.read(tmp_path / "out.rst")
+    assert [markup.text_of(h) for h in _body(again).iter("h2")] == ["One", "Two"]
 
 
 def test_writer_escapes_and_spaces_around_markup(tmp_path):
