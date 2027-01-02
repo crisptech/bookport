@@ -227,7 +227,7 @@ class _Walker:
 
     def flush(self, ctx: dict) -> None:
         anchors = [a for r in self.cur for a in r.anchors]
-        runs = _trim(self.cur)
+        runs = _trim(self.cur, pre=ctx.get("kind") == "pre")
         self.cur = []
         if not runs:
             # ids on whitespace-only content belong to whatever comes next
@@ -529,9 +529,12 @@ class _Walker:
             ctx["first"] = False
 
 
-def _trim(runs: list[Run]) -> list[Run]:
+def _trim(runs: list[Run], *, pre: bool = False) -> list[Run]:
     """Drop leading/trailing spaces (and empty runs) at the edges of a block; keep anchors."""
     runs = [r for r in runs if r.text or r.image or r.anchors or r.note]
+    if pre:
+        # Indentation can occupy its own run before a styled word.
+        return runs if any(r.text.strip() or r.image or r.note for r in runs) else []
     while runs and not runs[0].image and not runs[0].text.strip(" ") and not runs[0].anchors and not runs[0].note:
         runs.pop(0)
     while runs and not runs[-1].image and not runs[-1].text.strip(" \n") and not runs[-1].anchors and not runs[-1].note:
